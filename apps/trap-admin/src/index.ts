@@ -270,6 +270,9 @@ async function listSecurityEvents(
 }
 
 async function overviewAnalytics(env: Env): Promise<Response> {
+  const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+
   const [
     eventTotal,
     incidentsTotal,
@@ -285,8 +288,8 @@ async function overviewAnalytics(env: Env): Promise<Response> {
     env.DB.prepare("SELECT COUNT(*) AS count FROM incidents WHERE status = 'open'").first<{ count: number }>(),
     env.DB.prepare("SELECT COUNT(*) AS count FROM incidents WHERE status = 'investigating'").first<{ count: number }>(),
     env.DB.prepare("SELECT COUNT(*) AS count FROM incidents WHERE severity IN ('high', 'critical')").first<{ count: number }>(),
-    env.DB.prepare("SELECT COUNT(*) AS count FROM security_events WHERE occurred_at >= datetime('now', '-1 hour')").first<{ count: number }>(),
-    env.DB.prepare("SELECT COUNT(*) AS count FROM security_events WHERE occurred_at >= datetime('now', '-1 day')").first<{ count: number }>(),
+    env.DB.prepare("SELECT COUNT(*) AS count FROM security_events WHERE occurred_at >= ?").bind(oneHourAgo).first<{ count: number }>(),
+    env.DB.prepare("SELECT COUNT(*) AS count FROM security_events WHERE occurred_at >= ?").bind(oneDayAgo).first<{ count: number }>(),
     env.DB.prepare(
       `SELECT event_id, occurred_at, route, category, risk_score, severity
        FROM security_events
