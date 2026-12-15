@@ -4,13 +4,21 @@ import {
   checkAdminHealth,
   getIncidentDetail,
   listIncidents,
+  listSecurityEvents,
+  getOverviewAnalytics,
+  getGeographyAnalytics,
+  getTechniqueAnalytics,
   updateIncidentStatus,
   type Incident,
   type IncidentDetail,
   type IncidentStatus,
+  type SecurityEvent,
+  type OverviewAnalytics,
+  type GeographyAnalytics,
+  type TechniqueAnalytics,
 } from "./api";
 
-type View = "overview" | "incidents";
+type View = "overview" | "incidents" | "events" | "geography" | "attack";
 
 const STATUS_LABELS: Record<IncidentStatus, string> = {
   open: "Open",
@@ -297,10 +305,56 @@ function IncidentPanel({
   );
 }
 
+
+function countryName(code: string): string {
+  if (!code || code === "unknown") return "Unknown";
+  try {
+    return new Intl.DisplayNames(["en"], { type: "region" }).of(code) ?? code;
+  } catch {
+    return code;
+  }
+}
+
+function EventTable({ events, onRefresh, loading }: {
+  events: SecurityEvent[];
+  onRefresh: () => void;
+  loading: boolean;
+}) {
+  return (
+    <section className="surface-card events-card">
+      <div className="card-heading events-heading">
+        <div><h2>Recent security events</h2><p>Sanitized observations collected by the honeypot Worker</p></div>
+        <button className="button button-secondary button-small" type="button" onClick={onRefresh} disabled={loading}>
+          <span className={loading ? "refresh-spin" : ""}>↻</span> Refresh
+        </button>
+      </div>
+      <div className="event-table-head"><span>OBSERVED</span><span>ENDPOINT</span><span>CATEGORY</span><span>COUNTRY / ASN</span><span>RISK</span></div>
+      {events.map((event) => (
+        <div className="event-table-row" key={event.event_id}>
+          <time>{formatDate(event.occurred_at)}</time>
+          <code>{event.route}</code>
+          <span className="event-category">{titleCase(event.category)}</span>
+          <span className="event-network">{countryName(event.source_country)}{event.source_asn ? ` · AS${event.source_asn}` : ""}</span>
+          <span className={`event-risk risk-${riskTone(event.risk_score)}`}>{event.risk_score}</span>
+        </div>
+      ))}
+      {!events.length && <div className="empty-state"><span>◷</span><strong>No events found</strong><p>Visit a local decoy endpoint to generate a controlled test observation.</p></div>}
+      <div className="card-footnote"><span className="footnote-dot" /> Refreshes automatically every 15 seconds while this view is open.</div>
+    </section>
+  );
+}
+
 export default function App() {
   const [tokenInput, setTokenInput] = useState("");
   const [token, setToken] = useState("");
   const [incidents, setIncidents] = useState<Incident[]>([]);
+  const [events, setEvents] = useState<SecurityEvent[]>([]);
+  const [overviewAnalytics, setOverviewAnalytics] = useState<OverviewAnalytics | null>(null);
+  const [geographyAnalytics, setGeographyAnalytics] = useState<GeographyAnalytics | null>(null);
+  const [techniqueAnalytics, setTechniqueAnalytics] = useState<TechniqueAnalytics | null>(null);
+  const [lastEventsUpdated, setLastEventsUpdated] = useState("");
+  const [eventCategory, setEventCategory] = useState("all");
+  const [eventsLoading, setEventsLoading] = useState(false);
   const [view, setView] = useState<View>("overview");
   const [connecting, setConnecting] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -323,9 +377,20 @@ export default function App() {
     setError("");
     try {
       await checkAdminHealth();
-      const result = await listIncidents(candidate);
+      const [incidentResult, overviewResult, eventResult, geographyResult, techniqueResult] = await Promise.all([
+        listIncidents(candidate),
+        getOverviewAnalytics(candidate),
+        listSecurityEvents(candidate),
+        getGeographyAnalytics(candidate),
+        getTechniqueAnalytics(candidate),
+      ]);
       setToken(candidate);
-      setIncidents(result.incidents);
+      setIncidents(incidentResult.incidents);
+      setOverviewAnalytics(overviewResult);
+      setEvents(eventResult.events);
+      setLastEventsUpdated(eventResult.generatedAt);
+      setGeographyAnalytics(geographyResult);
+      setTechniqueAnalytics(techniqueResult);
       setNotice("Connected to the TrapCloud Admin API.");
       setTokenInput("");
     } catch (cause) {
@@ -335,20 +400,52 @@ export default function App() {
     }
   }
 
-  async function refreshIncidents(showMessage = false) {
+  async function refreshWorkspace(showMessage = false) {
     if (!token) return;
     setLoading(true);
     setError("");
     try {
-      const result = await listIncidents(token);
-      setIncidents(result.incidents);
-      if (showMessage) setNotice("Incident data refreshed.");
+      const [incidentResult, overviewResult, eventResult, geographyResult, techniqueResult] = await Promise.all([
+        listIncidents(token),
+        getOverviewAnalytics(token),
+        listSecurityEvents(token),
+        getGeographyAnalytics(token),
+        getTechniqueAnalytics(token),
+      ]);
+      setIncidents(incidentResult.incidents);
+      setOverviewAnalytics(overviewResult);
+      setEvents(eventResult.events);
+      setLastEventsUpdated(eventResult.generatedAt);
+      setGeographyAnalytics(geographyResult);
+      setTechniqueAnalytics(techniqueResult);
+      if (showMessage) setNotice("Security data refreshed.");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not load incidents.");
+      setError(cause instanceof Error ? cause.message : "Could not refresh security data.");
     } finally {
       setLoading(false);
     }
   }
+
+  async function refreshEvents() {
+    if (!token) return;
+    setEventsLoading(true);
+    try {
+      const result = await listSecurityEvents(token);
+      setEvents(result.events);
+      setLastEventsUpdated(result.generatedAt);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not refresh events.");
+    } finally {
+      setEventsLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!token || view !== "events") return;
+    void refreshEvents();
+    const timer = window.setInterval(() => void refreshEvents(), 15_000);
+    return () => window.clearInterval(timer);
+  }, [token, view]);
 
   async function openIncident(incident: Incident) {
     setSelectedLoading(true);
@@ -375,6 +472,10 @@ export default function App() {
   function disconnect() {
     setToken("");
     setIncidents([]);
+    setEvents([]);
+    setOverviewAnalytics(null);
+    setGeographyAnalytics(null);
+    setTechniqueAnalytics(null);
     setSelectedDetail(null);
     setNotice("");
     setError("");
@@ -473,7 +574,7 @@ export default function App() {
       <main className="main-content">
         <header className="topbar">
           <div className="breadcrumbs"><span>Workspace</span><b>/</b><strong>{view === "overview" ? "Overview" : "Incident management"}</strong></div>
-          <div className="topbar-actions"><span className="environment-chip"><i /> LOCAL ENVIRONMENT</span><button className="button button-secondary refresh-button" onClick={() => refreshIncidents(true)} type="button" disabled={loading}><span className={loading ? "refresh-spin" : ""}>↻</span> Refresh data</button><span className="top-avatar">SA</span></div>
+          <div className="topbar-actions"><span className="environment-chip"><i /> LOCAL ENVIRONMENT</span><button className="button button-secondary refresh-button" onClick={() => refreshWorkspace(true)} type="button" disabled={loading}><span className={loading ? "refresh-spin" : ""}>↻</span> Refresh data</button><span className="top-avatar">SA</span></div>
         </header>
 
         <div className="content-wrap">
