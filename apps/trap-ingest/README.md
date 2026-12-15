@@ -5,7 +5,7 @@ and cyber threat intelligence platform.
 
 ## Current implementation
 
-- `GET /health` - JSON health check.
+- `GET /health` - JSON health check including whether the D1 binding exists.
 - `GET /` - Service status.
 - `GET /admin/login` - Synthetic administration login decoy.
 - `GET /wp-admin` - Synthetic content-management login decoy.
@@ -14,6 +14,7 @@ and cyber threat intelligence platform.
   it never authenticates or retains submitted values.
 - `GET /.env` - Returns a synthetic configuration decoy containing no real
   secrets.
+- Sanitized event metadata is written to D1 when the binding is available.
 - Unknown paths return JSON 404 responses.
 
 ## Technology
@@ -21,6 +22,7 @@ and cyber threat intelligence platform.
 - TypeScript
 - Cloudflare Workers
 - Wrangler
+- Cloudflare D1
 
 ## Local development
 
@@ -29,10 +31,26 @@ From this directory:
 ```bash
 npm install
 npm run typecheck
+npm run db:migrate:local
 npm run dev
 ```
 
 Wrangler serves the Worker locally, usually at http://localhost:8787.
+The local D1 database is created under Wrangler's local state directory.
+
+## Local database inspection
+
+After generating test events, open a second terminal in this directory and run:
+
+```bash
+npm run db:inspect:local
+```
+
+To inspect all columns for the latest events:
+
+```bash
+npx wrangler d1 execute trapcloud-events --local --command "SELECT * FROM security_events ORDER BY occurred_at DESC LIMIT 10;"
+```
 
 ## Safe test examples
 
@@ -55,7 +73,8 @@ Invoke-WebRequest -Uri "http://localhost:8787/admin/login" `
 
 The Worker emits a structured `TRAPCLOUD_OBSERVATION` line in the local
 Wrangler terminal. It records only whether the username and password fields
-were present, not their values.
+were present, not their values. If the configured D1 binding is available,
+the same minimized observation is persisted in the local D1 database.
 
 ## Telemetry and privacy safeguards
 
@@ -68,10 +87,14 @@ were present, not their values.
 - Uses coarse Cloudflare country and ASN metadata when available.
 - Uses synthetic values only in the `/.env` decoy.
 - Does not execute, forward, or replay submitted payloads.
+- D1 write failures do not expose database error details to visitors.
 
-At this stage, observations are written to the local Worker console for
-development visibility. Persistent D1 storage and production alerting have
-not yet been implemented.
+## Database schema
+
+The initial migration is located at `migrations/0001_initial.sql`.
+It stores event identifiers, timestamps, routes, methods, categories,
+coarse country/ASN metadata, client category, bounded request size, and
+boolean field-presence indicators. It does not store submitted values.
 
 ## Security principles
 
