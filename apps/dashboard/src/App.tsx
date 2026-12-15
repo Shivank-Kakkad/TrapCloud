@@ -20,6 +20,23 @@ import {
 
 type View = "overview" | "incidents" | "events" | "geography" | "attack";
 
+
+const VIEW_TITLES: Record<View, string> = {
+  overview: "Security overview",
+  incidents: "Incident management",
+  events: "Live event monitoring",
+  geography: "Geographic intelligence",
+  attack: "MITRE ATT&CK explorer",
+};
+
+const VIEW_DESCRIPTIONS: Record<View, string> = {
+  overview: "Monitor suspicious activity and review the security posture of your honeypot environment.",
+  incidents: "Investigate correlated activity, review evidence and manage incident workflows.",
+  events: "Review sanitized honeypot observations as they arrive. This view refreshes every 15 seconds.",
+  geography: "Explore coarse country and network metadata associated with observed requests.",
+  attack: "Review ATT&CK technique candidates supported by correlated incident evidence.",
+};
+
 const STATUS_LABELS: Record<IncidentStatus, string> = {
   open: "Open",
   investigating: "Investigating",
@@ -580,7 +597,7 @@ export default function App() {
 
       <main className="main-content">
         <header className="topbar">
-          <div className="breadcrumbs"><span>Workspace</span><b>/</b><strong>{{overview:"Overview",incidents:"Incident management",events:"Live event monitoring",geography:"Geographic intelligence",attack:"MITRE ATT&CK explorer"}[view]}</strong></div>
+          <div className="breadcrumbs"><span>Workspace</span><b>/</b><strong>{VIEW_TITLES[view]}</strong></div>
           <div className="topbar-actions"><span className="environment-chip"><i /> LOCAL ENVIRONMENT</span><button className="button button-secondary refresh-button" onClick={() => refreshWorkspace(true)} type="button" disabled={loading}><span className={loading ? "refresh-spin" : ""}>↻</span> Refresh data</button><span className="top-avatar">SA</span></div>
         </header>
 
@@ -588,14 +605,8 @@ export default function App() {
           <section className="page-heading">
             <div>
               <div className="eyebrow">SECURITY OPERATIONS CENTER <span>•</span> LIVE WORKSPACE</div>
-              <h1>{{overview:"Security overview",incidents:"Incident management",events:"Live event monitoring",geography:"Geographic intelligence",attack:"MITRE ATT&CK explorer"}[view]}</h1>
-              <p>{{
-                overview:"Monitor suspicious activity and review the security posture of your honeypot environment.",
-                incidents:"Investigate correlated activity, review evidence and manage incident workflows.",
-                events:"Review sanitized honeypot observations as they arrive. This view refreshes every 15 seconds.",
-                geography:"Explore coarse country and network metadata associated with observed requests.",
-                attack:"Review ATT&CK technique candidates supported by correlated incident evidence."
-              }[view]}</p>
+              <h1>{VIEW_TITLES[view]}</h1>
+              <p>{VIEW_DESCRIPTIONS[view]}</p>
             </div>
             <div className="heading-meta"><span className="live-dot" /> CONNECTED <small>Local API · Port 8788</small></div>
           </section>
@@ -674,7 +685,7 @@ export default function App() {
                 </select>
               </div>
               <EventTable events={filteredEvents} onRefresh={() => void refreshEvents()} loading={eventsLoading} />
-              <div className="privacy-note">Only minimized event metadata is displayed. Source IP addresses and source fingerprints are never returned by this API.</div>
+              <div className="privacy-note">Only minimized event metadata is displayed. Source IP addresses and source fingerprints are never returned. The feed may contain controlled synthetic test traffic as well as other observations.</div>
             </div>
           ) : view === "geography" ? (
             <div className="page-stack">
