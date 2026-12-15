@@ -5,7 +5,7 @@ and cyber threat intelligence platform.
 
 ## Current implementation
 
-- `GET /health` - JSON health check including whether the D1 binding exists.
+- `GET /health` - JSON health check including D1 and detection status.
 - `GET /` - Service status.
 - `GET /admin/login` - Synthetic administration login decoy.
 - `GET /wp-admin` - Synthetic content-management login decoy.
@@ -14,7 +14,9 @@ and cyber threat intelligence platform.
   it never authenticates or retains submitted values.
 - `GET /.env` - Returns a synthetic configuration decoy containing no real
   secrets.
-- Sanitized event metadata is written to D1 when the binding is available.
+- Sanitized event metadata, risk scores, severity, and rule explanations are
+  written to D1 when the binding is available.
+- Existing events are backfilled by migration `0002_detection_results.sql`.
 - Unknown paths return JSON 404 responses.
 
 ## Technology
@@ -23,6 +25,7 @@ and cyber threat intelligence platform.
 - Cloudflare Workers
 - Wrangler
 - Cloudflare D1
+- Vitest
 
 ## Local development
 
@@ -31,12 +34,38 @@ From this directory:
 ```bash
 npm install
 npm run typecheck
+npm test
 npm run db:migrate:local
 npm run dev
 ```
 
 Wrangler serves the Worker locally, usually at http://localhost:8787.
 The local D1 database is created under Wrangler's local state directory.
+
+## Detection rules
+
+| Rule ID | Observation | Baseline points |
+|---|---|---:|
+| TC-OBS-001 | Decoy login page view | 5 |
+| TC-AUTH-001 | Decoy login submission | 20 |
+| TC-REC-001 | Synthetic configuration discovery | 25 |
+| TC-CLIENT-001 | Broad automation/tool heuristic | +5 |
+| TC-INPUT-001 | Request exceeds decoy form-body limit | +10 |
+
+Severity thresholds:
+
+- 0: unclassified
+- 1-19: low
+- 20-39: medium
+- 40-69: high
+- 70-100: critical
+
+Scores are initial, explainable engineering heuristics. They are not calibrated
+probabilities and do not establish that a visitor is malicious. Correlation
+across events will be implemented separately.
+
+Single observations do not receive MITRE ATT&CK technique claims. Technique
+mapping is deferred until a correlation rule can establish stronger evidence.
 
 ## Local database inspection
 
@@ -74,7 +103,8 @@ Invoke-WebRequest -Uri "http://localhost:8787/admin/login" `
 The Worker emits a structured `TRAPCLOUD_OBSERVATION` line in the local
 Wrangler terminal. It records only whether the username and password fields
 were present, not their values. If the configured D1 binding is available,
-the same minimized observation is persisted in the local D1 database.
+the minimized observation is persisted with its risk score and detection
+signals.
 
 ## Telemetry and privacy safeguards
 
@@ -91,10 +121,16 @@ the same minimized observation is persisted in the local D1 database.
 
 ## Database schema
 
-The initial migration is located at `migrations/0001_initial.sql`.
-It stores event identifiers, timestamps, routes, methods, categories,
-coarse country/ASN metadata, client category, bounded request size, and
-boolean field-presence indicators. It does not store submitted values.
+Migrations are located in `migrations/`.
+
+- `0001_initial.sql` creates the sanitized event table and indexes.
+- `0002_detection_results.sql` adds event-level detection output and
+  backfills prior test events with baseline scores.
+
+The database stores event identifiers, timestamps, routes, methods,
+categories, coarse country/ASN metadata, client category, bounded request
+size, field-presence indicators, risk scores, severity, and explainable
+detection signals. It does not store submitted values.
 
 ## Security principles
 
