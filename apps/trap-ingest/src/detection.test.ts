@@ -70,7 +70,7 @@ describe("evaluateObservation", () => {
     );
   });
 
-  it("caps the score at 100", () => {
+  it("combines independent signals using transparent points", () => {
     const result = evaluateObservation({
       category: "configuration_file_discovery",
       clientCategory: "automation_or_tool",
