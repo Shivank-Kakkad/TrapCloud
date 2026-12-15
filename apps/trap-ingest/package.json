@@ -1,18 +1,20 @@
 {
   "name": "trap-ingest",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
+    "test": "vitest run",
     "cf-typegen": "wrangler types",
     "db:migrate:local": "wrangler d1 migrations apply trapcloud-events --local",
-    "db:inspect:local": "wrangler d1 execute trapcloud-events --local --command \"SELECT event_id, occurred_at, route, category, risk_score, severity FROM security_events ORDER BY occurred_at DESC LIMIT 10;\""
+    "db:inspect:local": "wrangler d1 execute trapcloud-events --local --command \"SELECT event_id, occurred_at, route, category, risk_score, severity, detection_signals, attack_techniques FROM security_events ORDER BY occurred_at DESC LIMIT 10;\""
   },
   "devDependencies": {
     "typescript": "^5.9.3",
+    "vitest": "^5.1.2",
     "wrangler": "^4.173.1"
   }
 }
