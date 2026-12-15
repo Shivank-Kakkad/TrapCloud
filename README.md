@@ -15,8 +15,9 @@ TrapCloud is a defensive, serverless honeypot and incident-intelligence project.
 - Keyed HMAC-SHA-256 source fingerprints for short-window correlation.
 - Correlation candidates for multi-endpoint reconnaissance and repeated decoy-login submissions.
 - D1 persistence for security events, incidents, linked evidence, investigation notes, and status history.
-- Separate authenticated Admin API for incident listing, evidence review, notes, and status management.
-- Local React SOC dashboard with incident filters, evidence timelines, investigation notes, and status controls.
+- Separate authenticated Admin API for incident listing, evidence review, notes, status management, event feeds, and analytics.
+- Local React SOC dashboard with live event polling, incident filters, evidence timelines, investigation notes, and status controls.
+- Country-level request metadata analytics and an ATT&CK technique-candidate explorer.
 
 ## Architecture
 
@@ -43,13 +44,16 @@ Internet / local synthetic traffic
        - bearer-token protected API
        - incident details and evidence
        - status changes and notes
+       - event and analytics endpoints
              ^
              | Vite development proxy
              |
        React SOC dashboard
        - overview and incident list
-       - investigation drawer
-       - evidence timeline
+       - 15-second event polling
+       - country-level analytics
+       - ATT&CK candidate explorer
+       - investigation drawer and evidence timeline
 ```
 
 The local dashboard stores the admin token in page memory only. It does not write the token to browser storage.
@@ -165,7 +169,9 @@ These are explainable engineering heuristics, not calibrated probabilities or pr
 - [x] Source fingerprinting and incident correlation
 - [x] Incident investigation API
 - [x] Initial local SOC dashboard
+- [x] Live event monitoring and analytics endpoints
+- [x] Country-level request metadata breakdown
+- [x] ATT&CK technique-candidate explorer
 - [ ] Dashboard testing and refinement
-- [ ] Additional threat intelligence and ATT&CK views
 - [ ] Production authentication and Cloudflare Access integration
 - [ ] Cloud deployment and CI/CD hardening
