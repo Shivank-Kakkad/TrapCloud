@@ -1,6 +1,6 @@
 {
   "name": "trap-ingest",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,7 +10,9 @@
     "test": "vitest run",
     "cf-typegen": "wrangler types",
     "db:migrate:local": "wrangler d1 migrations apply trapcloud-events --local",
-    "db:inspect:local": "wrangler d1 execute trapcloud-events --local --command \"SELECT event_id, occurred_at, route, category, risk_score, severity, detection_signals, attack_techniques FROM security_events ORDER BY occurred_at DESC LIMIT 10;\""
+    "db:inspect:local": "wrangler d1 execute trapcloud-events --local --command \"SELECT event_id, occurred_at, route, category, risk_score, severity, detection_signals, attack_techniques FROM security_events ORDER BY occurred_at DESC LIMIT 10;\"",
+    "db:inspect:incidents": "wrangler d1 execute trapcloud-events --local --command \"SELECT incident_id, incident_type, title, status, severity, risk_score, event_count, first_seen_at, last_seen_at, attack_techniques FROM incidents ORDER BY created_at DESC LIMIT 20;\"",
+    "db:inspect:incident-events": "wrangler d1 execute trapcloud-events --local --command \"SELECT ie.incident_id, e.event_id, e.occurred_at, e.route, e.category FROM incident_events ie JOIN security_events e ON e.event_id = ie.event_id ORDER BY e.occurred_at DESC LIMIT 50;\""
   },
   "devDependencies": {
     "typescript": "^5.9.3",
