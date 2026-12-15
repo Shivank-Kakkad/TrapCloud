@@ -5,7 +5,10 @@ The local React-based security operations dashboard for TrapCloud.
 ## Features
 
 - Admin API token sign-in.
-- Overview metrics from the incident API.
+- Overview metrics from the Admin API.
+- Live event view with 15-second polling.
+- Country-level and ASN-count activity breakdown.
+- ATT&CK technique candidate explorer linked to supporting incidents.
 - Incident list, search, and status/severity filters.
 - Incident investigation drawer.
 - Linked event evidence timeline.
@@ -90,7 +93,7 @@ This avoids changing the Admin API CORS policy during local development.
 
 ## Current scope
 
-The dashboard displays incident data already returned by `trap-admin`. It does not yet display raw live events, country-level maps, or full ATT&CK matrices. Those require additional backend endpoints and will be implemented as separate milestones.
+The dashboard displays sanitized event metadata and analytics returned by `trap-admin`. The event view polls every 15 seconds while open. Geographic analytics are country-level aggregates, not a precise map or visitor location. The ATT&CK view displays only technique candidates returned from evidence-backed correlation rules; it is not a full ATT&CK matrix.
 
 ## Deployment
 
