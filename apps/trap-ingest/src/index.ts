@@ -1,4 +1,6 @@
 import { evaluateObservation } from "./detection";
+import { fingerprintSource } from "./fingerprint";
+import { correlateAndPersist } from "./correlation";
 
 /**
  * TrapCloud
@@ -18,6 +20,8 @@ const MAX_LOGIN_BODY_BYTES = 4_096;
 interface D1PreparedStatement {
   bind(...values: Array<string | number | null>): D1PreparedStatement;
   run(): Promise<unknown>;
+  first<T>(): Promise<T | null>;
+  all<T>(): Promise<{ results: T[] }>;
 }
 
 interface D1Database {
@@ -26,6 +30,7 @@ interface D1Database {
 
 interface Env {
   DB?: D1Database;
+  SOURCE_FINGERPRINT_KEY?: string;
 }
 
 type CloudflareRequest = Request & {
@@ -144,6 +149,10 @@ async function emitObservation(
   extra: Partial<LoginBodyMetadata> = {},
 ): Promise<void> {
   const source = sourceMetadata(request);
+  const sourceFingerprint = await fingerprintSource(
+    request,
+    env.SOURCE_FINGERPRINT_KEY,
+  );
 
   // Deliberately exclude IP address, query string, full user-agent,
   // cookies, authorization headers, and request-body contents.
@@ -162,6 +171,7 @@ async function emitObservation(
     sourceCountry: source.country,
     sourceAsn: source.asn,
     clientCategory: source.clientCategory,
+    sourceFingerprint,
     bodyBytes: extra.bodyBytes ?? null,
     usernameFieldPresent: extra.usernameFieldPresent ?? false,
     passwordFieldPresent: extra.passwordFieldPresent ?? false,
@@ -186,6 +196,7 @@ async function emitObservation(
           source_country,
           source_asn,
           client_category,
+          source_fingerprint,
           body_bytes,
           username_field_present,
           password_field_present,
@@ -194,7 +205,7 @@ async function emitObservation(
           severity,
           detection_signals,
           attack_techniques
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
         .bind(
           event.eventId,
@@ -205,6 +216,7 @@ async function emitObservation(
           event.sourceCountry,
           event.sourceAsn,
           event.clientCategory,
+          event.sourceFingerprint,
           event.bodyBytes,
           event.usernameFieldPresent ? 1 : 0,
           event.passwordFieldPresent ? 1 : 0,
@@ -223,10 +235,30 @@ async function emitObservation(
     }
   }
 
-  // Local development visibility; this object contains only minimized metadata.
+  let correlatedIncidentCount = 0;
+  if (persisted && sourceFingerprint && env.DB) {
+    try {
+      const incidentIds = await correlateAndPersist(
+        env.DB,
+        sourceFingerprint,
+      );
+      correlatedIncidentCount = incidentIds.length;
+    } catch {
+      // Keep the public decoy response available if correlation is unavailable.
+      console.warn("TRAPCLOUD_CORRELATION_FAILED");
+    }
+  }
+
+  // Never place the pseudonymous source fingerprint in application logs.
   console.log(
     "TRAPCLOUD_OBSERVATION",
-    JSON.stringify({ ...event, persisted }),
+    JSON.stringify({
+      ...event,
+      sourceFingerprint: undefined,
+      persisted,
+      correlatedIncidentCount,
+      sourceFingerprintAvailable: Boolean(sourceFingerprint),
+    }),
   );
 }
 
@@ -347,9 +379,14 @@ export default {
         service: "TrapCloud",
         component: "trap-ingest",
         status: "healthy",
-        version: "0.4.0",
+        version: "0.5.0",
         databaseBinding: Boolean(env.DB),
         detectionEngine: "enabled",
+        correlationEngine: "enabled",
+        sourceFingerprinting: Boolean(
+          env.SOURCE_FINGERPRINT_KEY &&
+          new TextEncoder().encode(env.SOURCE_FINGERPRINT_KEY).byteLength >= 32,
+        ),
         timestamp: new Date().toISOString(),
       });
     }
@@ -359,7 +396,7 @@ export default {
         application: "TrapCloud",
         component: "trap-ingest",
         status: "operational",
-        version: "0.4.0",
+        version: "0.5.0",
         message: "HTTP decoy service is ready.",
       });
     }
