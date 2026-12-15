@@ -5,7 +5,6 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev --port 8788 --persist-to=../trap-ingest/.wrangler/state",
-    "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "db:migrate:local": "wrangler d1 migrations apply trapcloud-events --local --persist-to=../trap-ingest/.wrangler/state"
