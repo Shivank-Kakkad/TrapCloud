@@ -1,0 +1,391 @@
+import { verifyBearerToken } from "./auth";
+
+interface D1PreparedStatement {
+  bind(...values: Array<string | number | null>): D1PreparedStatement;
+  run(): Promise<unknown>;
+  first<T>(): Promise<T | null>;
+  all<T>(): Promise<{ results: T[] }>;
+}
+
+interface D1Database {
+  prepare(query: string): D1PreparedStatement;
+}
+
+interface Env {
+  DB: D1Database;
+  ADMIN_API_TOKEN?: string;
+}
+
+type IncidentStatus =
+  | "open"
+  | "investigating"
+  | "resolved"
+  | "false_positive";
+
+const VALID_STATUSES: IncidentStatus[] = [
+  "open",
+  "investigating",
+  "resolved",
+  "false_positive",
+];
+
+const MAX_JSON_BODY_BYTES = 4_096;
+
+function json(
+  data: Record<string, unknown>,
+  status = 200,
+): Response {
+  return new Response(JSON.stringify(data, null, 2), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+      "X-Frame-Options": "DENY",
+    },
+  });
+}
+
+function unauthorized(): Response {
+  return json({ error: "Authentication required." }, 401);
+}
+
+async function readJsonBody(
+  request: Request,
+): Promise<Record<string, unknown> | null> {
+  const contentType = request.headers.get("content-type") ?? "";
+  if (!contentType.toLowerCase().includes("application/json")) return null;
+
+  const declaredLength = Number(request.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_JSON_BODY_BYTES) {
+    return null;
+  }
+
+  if (!request.body) return null;
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+
+      total += part.value.byteLength;
+      if (total > MAX_JSON_BODY_BYTES) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(part.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return null;
+    }
+    return parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+function validIncidentId(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
+
+async function listIncidents(
+  request: Request,
+  env: Env,
+): Promise<Response> {
+  const url = new URL(request.url);
+  const status = url.searchParams.get("status");
+  const severity = url.searchParams.get("severity");
+  const limitValue = Number(url.searchParams.get("limit") ?? "50");
+  const offsetValue = Number(url.searchParams.get("offset") ?? "0");
+
+  if (status && !VALID_STATUSES.includes(status as IncidentStatus)) {
+    return json({ error: "Invalid status filter." }, 400);
+  }
+
+  if (severity && !["medium", "high", "critical"].includes(severity)) {
+    return json({ error: "Invalid severity filter." }, 400);
+  }
+
+  const limit = Number.isInteger(limitValue)
+    ? Math.max(1, Math.min(100, limitValue))
+    : 50;
+  const offset = Number.isInteger(offsetValue)
+    ? Math.max(0, Math.min(10_000, offsetValue))
+    : 0;
+
+  const conditions: string[] = [];
+  const values: string[] = [];
+
+  if (status) {
+    conditions.push("status = ?");
+    values.push(status);
+  }
+  if (severity) {
+    conditions.push("severity = ?");
+    values.push(severity);
+  }
+
+  const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+
+  const rows = await env.DB.prepare(
+    `SELECT incident_id, incident_type, title, status, severity,
+            risk_score, first_seen_at, last_seen_at, event_count,
+            attack_techniques, created_at, updated_at
+     FROM incidents
+     ${where}
+     ORDER BY last_seen_at DESC
+     LIMIT ? OFFSET ?`,
+  )
+    .bind(...values, limit, offset)
+    .all<Record<string, unknown>>();
+
+  return json({
+    incidents: rows.results,
+    pagination: { limit, offset, returned: rows.results.length },
+  });
+}
+
+async function incidentDetails(
+  incidentId: string,
+  env: Env,
+): Promise<Response> {
+  const incident = await env.DB.prepare(
+    `SELECT incident_id, incident_type, title, status, severity,
+            risk_score, first_seen_at, last_seen_at, event_count,
+            evidence_summary, attack_techniques, created_at, updated_at
+     FROM incidents
+     WHERE incident_id = ?
+     LIMIT 1`,
+  )
+    .bind(incidentId)
+    .first<Record<string, unknown>>();
+
+  if (!incident) return json({ error: "Incident not found." }, 404);
+
+  const [events, notes, history] = await Promise.all([
+    env.DB.prepare(
+      `SELECT e.event_id, e.occurred_at, e.route, e.http_method,
+              e.category, e.source_country, e.source_asn,
+              e.client_category, e.body_bytes, e.risk_score,
+              e.severity, e.detection_signals, e.attack_techniques
+       FROM incident_events ie
+       INNER JOIN security_events e ON e.event_id = ie.event_id
+       WHERE ie.incident_id = ?
+       ORDER BY e.occurred_at ASC`,
+    )
+      .bind(incidentId)
+      .all<Record<string, unknown>>(),
+    env.DB.prepare(
+      `SELECT note_id, author_label, note_text, created_at
+       FROM incident_notes
+       WHERE incident_id = ?
+       ORDER BY created_at ASC`,
+    )
+      .bind(incidentId)
+      .all<Record<string, unknown>>(),
+    env.DB.prepare(
+      `SELECT history_id, previous_status, new_status,
+              actor_label, changed_at
+       FROM incident_status_history
+       WHERE incident_id = ?
+       ORDER BY changed_at ASC`,
+    )
+      .bind(incidentId)
+      .all<Record<string, unknown>>(),
+  ]);
+
+  return json({
+    incident,
+    events: events.results,
+    notes: notes.results,
+    statusHistory: history.results,
+  });
+}
+
+async function updateIncidentStatus(
+  request: Request,
+  incidentId: string,
+  env: Env,
+): Promise<Response> {
+  const body = await readJsonBody(request);
+  const status = body?.status;
+
+  if (
+    typeof status !== "string" ||
+    !VALID_STATUSES.includes(status as IncidentStatus)
+  ) {
+    return json(
+      {
+        error: "Invalid status.",
+        allowed: VALID_STATUSES,
+      },
+      400,
+    );
+  }
+
+  const incident = await env.DB.prepare(
+    "SELECT status FROM incidents WHERE incident_id = ? LIMIT 1",
+  )
+    .bind(incidentId)
+    .first<{ status: string }>();
+
+  if (!incident) return json({ error: "Incident not found." }, 404);
+
+  if (incident.status === status) {
+    return json({ message: "Incident already has this status.", status });
+  }
+
+  const timestamp = new Date().toISOString();
+
+  await env.DB.prepare(
+    `UPDATE incidents
+     SET status = ?, updated_at = ?
+     WHERE incident_id = ?`,
+  )
+    .bind(status, timestamp, incidentId)
+    .run();
+
+  await env.DB.prepare(
+    `INSERT INTO incident_status_history (
+       history_id, incident_id, previous_status, new_status, actor_label, changed_at
+     ) VALUES (?, ?, ?, ?, 'admin', ?)`,
+  )
+    .bind(crypto.randomUUID(), incidentId, incident.status, status, timestamp)
+    .run();
+
+  return json({
+    incidentId,
+    previousStatus: incident.status,
+    status,
+    updatedAt: timestamp,
+  });
+}
+
+async function addIncidentNote(
+  request: Request,
+  incidentId: string,
+  env: Env,
+): Promise<Response> {
+  const body = await readJsonBody(request);
+  const note = body?.note;
+
+  if (typeof note !== "string" || note.trim().length < 1 || note.length > 2_000) {
+    return json(
+      { error: "Note must contain between 1 and 2000 characters." },
+      400,
+    );
+  }
+
+  const exists = await env.DB.prepare(
+    "SELECT incident_id FROM incidents WHERE incident_id = ? LIMIT 1",
+  )
+    .bind(incidentId)
+    .first<{ incident_id: string }>();
+
+  if (!exists) return json({ error: "Incident not found." }, 404);
+
+  const noteId = crypto.randomUUID();
+  const createdAt = new Date().toISOString();
+
+  await env.DB.prepare(
+    `INSERT INTO incident_notes (
+       note_id, incident_id, author_label, note_text, created_at
+     ) VALUES (?, ?, 'admin', ?, ?)`,
+  )
+    .bind(noteId, incidentId, note.trim(), createdAt)
+    .run();
+
+  return json(
+    {
+      noteId,
+      incidentId,
+      author: "admin",
+      note: note.trim(),
+      createdAt,
+    },
+    201,
+  );
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+
+    if (url.pathname === "/health" && request.method === "GET") {
+      return json({
+        service: "TrapCloud",
+        component: "trap-admin",
+        status: "operational",
+        version: "0.6.0",
+      });
+    }
+
+    if (!url.pathname.startsWith("/api/")) {
+      return json({ error: "Not found." }, 404);
+    }
+
+    if (!verifyBearerToken(request, env.ADMIN_API_TOKEN)) {
+      return unauthorized();
+    }
+
+    try {
+      if (url.pathname === "/api/incidents" && request.method === "GET") {
+        return await listIncidents(request, env);
+      }
+
+      const match = /^\/api\/incidents\/([^/]+)(?:\/(status|notes))?$/.exec(
+        url.pathname,
+      );
+
+      if (!match) return json({ error: "Not found." }, 404);
+
+      let incidentId: string;
+      try {
+        incidentId = decodeURIComponent(match[1]);
+      } catch {
+        return json({ error: "Invalid incident ID." }, 400);
+      }
+
+      if (!validIncidentId(incidentId)) {
+        return json({ error: "Invalid incident ID." }, 400);
+      }
+
+      const action = match[2];
+
+      if (!action && request.method === "GET") {
+        return await incidentDetails(incidentId, env);
+      }
+
+      if (action === "status" && request.method === "PATCH") {
+        return await updateIncidentStatus(request, incidentId, env);
+      }
+
+      if (action === "notes" && request.method === "POST") {
+        return await addIncidentNote(request, incidentId, env);
+      }
+
+      return json({ error: "Method not allowed." }, 405);
+    } catch {
+      console.error("TRAPCLOUD_ADMIN_API_FAILURE");
+      return json({ error: "The request could not be completed." }, 500);
+    }
+  },
+};
