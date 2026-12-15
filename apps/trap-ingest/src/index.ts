@@ -1,69 +1,347 @@
-
 /**
  * TrapCloud
  * Cloud-Native Honeypot & Cyber Threat Intelligence Platform
  *
  * Service: trap-ingest
- * Purpose: HTTP entry point for the honeypot telemetry collector.
+ * Purpose: Serve safe HTTP decoys and emit privacy-minimized observations.
  *
- * Initial version: 0.1.0
+ * Security notes:
+ * - Never authenticate users or store submitted credentials.
+ * - Never log raw IP addresses, request bodies, query strings, or full user agents.
+ * - Never execute or forward submitted payloads.
  */
+
+const MAX_LOGIN_BODY_BYTES = 4_096;
+
+type CloudflareRequest = Request & {
+  cf?: {
+    country?: unknown;
+    asn?: unknown;
+  };
+};
+
+type LoginBodyMetadata = {
+  bodyBytes: number;
+  usernameFieldPresent: boolean;
+  passwordFieldPresent: boolean;
+  tooLarge: boolean;
+};
+
+function responseHeaders(contentType: string): Headers {
+  const headers = new Headers({
+    "Content-Type": contentType,
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "X-Frame-Options": "DENY",
+  });
+
+  if (contentType.startsWith("text/html")) {
+    headers.set(
+      "Content-Security-Policy",
+      "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+    );
+  }
+
+  return headers;
+}
+
+function jsonResponse(
+  payload: Record<string, unknown>,
+  status = 200,
+): Response {
+  return new Response(JSON.stringify(payload, null, 2), {
+    status,
+    headers: responseHeaders("application/json; charset=utf-8"),
+  });
+}
+
+function htmlResponse(html: string, status = 200): Response {
+  return new Response(html, {
+    status,
+    headers: responseHeaders("text/html; charset=utf-8"),
+  });
+}
+
+function loginPage(title: string, action: string): string {
+  // This is a non-functional decoy. Submitted field values are never retained.
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${title}</title>
+</head>
+<body>
+  <main>
+    <h1>${title}</h1>
+    <p>Sign in to continue.</p>
+    <form method="post" action="${action}" enctype="application/x-www-form-urlencoded">
+      <label for="username">Username</label>
+      <input id="username" name="username" autocomplete="off" required>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="off" required>
+      <button type="submit">Sign in</button>
+    </form>
+  </main>
+</body>
+</html>`;
+}
+
+function sourceMetadata(request: Request): {
+  country: string;
+  asn: number | null;
+  clientCategory: string;
+} {
+  const cf = (request as CloudflareRequest).cf;
+  const countryValue = cf?.country;
+  const asnValue = cf?.asn;
+  const userAgent = request.headers.get("user-agent") ?? "";
+
+  const country =
+    typeof countryValue === "string" && /^[A-Z]{2}$/.test(countryValue)
+      ? countryValue
+      : "unknown";
+
+  const asn =
+    typeof asnValue === "number" &&
+    Number.isInteger(asnValue) &&
+    asnValue > 0
+      ? asnValue
+      : null;
+
+  const clientCategory = !userAgent
+    ? "unknown"
+    : /bot|crawler|spider|scan|curl|wget|python|go-http-client|httpclient/i.test(
+          userAgent,
+        )
+      ? "automation_or_tool"
+      : "browser_or_other_client";
+
+  return { country, asn, clientCategory };
+}
+
+function emitObservation(
+  request: Request,
+  route: string,
+  category: string,
+  extra: Partial<LoginBodyMetadata> = {},
+): void {
+  const source = sourceMetadata(request);
+
+  // Deliberately exclude IP address, query string, full user-agent,
+  // cookies, authorization headers, and request-body contents.
+  const event = {
+    eventId: crypto.randomUUID(),
+    observedAt: new Date().toISOString(),
+    route,
+    method: request.method,
+    category,
+    sourceCountry: source.country,
+    sourceAsn: source.asn,
+    clientCategory: source.clientCategory,
+    ...extra,
+  };
+
+  // Local development visibility only. Persistent D1 storage is a later step.
+  console.log("TRAPCLOUD_OBSERVATION", JSON.stringify(event));
+}
+
+async function inspectLoginBody(request: Request): Promise<LoginBodyMetadata> {
+  const empty: LoginBodyMetadata = {
+    bodyBytes: 0,
+    usernameFieldPresent: false,
+    passwordFieldPresent: false,
+    tooLarge: false,
+  };
+
+  const contentLengthHeader = request.headers.get("content-length");
+  if (contentLengthHeader !== null) {
+    const declaredLength = Number(contentLengthHeader);
+    if (
+      Number.isFinite(declaredLength) &&
+      declaredLength > MAX_LOGIN_BODY_BYTES
+    ) {
+      try {
+        await request.body?.cancel();
+      } catch {
+        // The request is rejected regardless of cancellation support.
+      }
+      return { ...empty, bodyBytes: declaredLength, tooLarge: true };
+    }
+  }
+
+  if (!request.body) return empty;
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const result = await reader.read();
+      if (result.done) break;
+
+      totalBytes += result.value.byteLength;
+      if (totalBytes > MAX_LOGIN_BODY_BYTES) {
+        await reader.cancel();
+        return {
+          ...empty,
+          bodyBytes: totalBytes,
+          tooLarge: true,
+        };
+      }
+
+      chunks.push(result.value);
+    }
+  } catch {
+    return { ...empty, bodyBytes: totalBytes, tooLarge: false };
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  const contentType = request.headers.get("content-type") ?? "";
+  const text = new TextDecoder().decode(bytes);
+
+  try {
+    if (contentType.includes("application/x-www-form-urlencoded")) {
+      const fields = new URLSearchParams(text);
+      return {
+        bodyBytes: totalBytes,
+        usernameFieldPresent: fields.has("username"),
+        passwordFieldPresent: fields.has("password"),
+        tooLarge: false,
+      };
+    }
+
+    if (contentType.includes("application/json")) {
+      const parsed: unknown = JSON.parse(text);
+      if (parsed !== null && typeof parsed === "object") {
+        const record = parsed as Record<string, unknown>;
+        return {
+          bodyBytes: totalBytes,
+          usernameFieldPresent: Object.hasOwn(record, "username"),
+          passwordFieldPresent: Object.hasOwn(record, "password"),
+          tooLarge: false,
+        };
+      }
+    }
+  } catch {
+    // Invalid bodies are not retained; only their bounded byte count is used.
+  }
+
+  return { ...empty, bodyBytes: totalBytes };
+}
+
+function methodNotAllowed(allowed: string): Response {
+  return new Response("Method not allowed", {
+    status: 405,
+    headers: {
+      ...Object.fromEntries(responseHeaders("text/plain; charset=utf-8")),
+      Allow: allowed,
+    },
+  });
+}
 
 export default {
   async fetch(request: Request): Promise<Response> {
-
     const url = new URL(request.url);
+    const path = url.pathname;
 
-    // Health-check endpoint
-    if (url.pathname === "/health") {
+    if (path === "/health") {
+      if (request.method !== "GET") return methodNotAllowed("GET");
 
-      if (request.method !== "GET") {
-        return new Response(
-          JSON.stringify({
-            error: "Method not allowed"
-          }),
-          {
-            status: 405,
-            headers: {
-              "Content-Type": "application/json",
-              "Allow": "GET"
-            }
-          }
-        );
+      return jsonResponse({
+        service: "TrapCloud",
+        component: "trap-ingest",
+        status: "healthy",
+        version: "0.2.0",
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    if (path === "/" && request.method === "GET") {
+      return jsonResponse({
+        application: "TrapCloud",
+        component: "trap-ingest",
+        status: "operational",
+        version: "0.2.0",
+        message: "HTTP decoy service is ready.",
+      });
+    }
+
+    const loginDecoys: Record<string, string> = {
+      "/admin/login": "Enterprise Administration Portal",
+      "/wp-admin": "Content Management Administration",
+      "/phpmyadmin": "Database Administration Portal",
+    };
+
+    if (Object.hasOwn(loginDecoys, path)) {
+      const title = loginDecoys[path];
+
+      if (request.method === "GET") {
+        emitObservation(request, path, "decoy_login_page_view");
+        return htmlResponse(loginPage(title, path));
       }
 
-      return new Response(
-        JSON.stringify({
-          service: "TrapCloud",
-          component: "trap-ingest",
-          status: "healthy",
-          version: "0.1.0",
-          timestamp: new Date().toISOString()
-        }),
-        {
-          status: 200,
-          headers: {
-            "Content-Type": "application/json; charset=utf-8",
-            "Cache-Control": "no-store"
-          }
+      if (request.method === "POST") {
+        const metadata = await inspectLoginBody(request);
+
+        emitObservation(
+          request,
+          path,
+          "decoy_login_submission",
+          metadata,
+        );
+
+        if (metadata.tooLarge) {
+          return jsonResponse(
+            { error: "Request body exceeds the allowed size." },
+            413,
+          );
         }
+
+        return htmlResponse(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Sign-in failed</title></head>
+<body>
+  <main>
+    <h1>Unable to sign in</h1>
+    <p>The supplied sign-in details could not be verified.</p>
+    <a href="${path}">Return to sign in</a>
+  </main>
+</body>
+</html>`);
+      }
+
+      return methodNotAllowed("GET, POST");
+    }
+
+    if (path === "/.env") {
+      if (request.method !== "GET") return methodNotAllowed("GET");
+
+      emitObservation(request, path, "configuration_file_discovery");
+
+      // Synthetic decoy values only. Never include real environment secrets.
+      return new Response(
+        "# Synthetic TrapCloud decoy file\nAPP_ENV=production\nDB_HOST=database.invalid\nDEMO_VALUE=NOT_A_REAL_SECRET\n",
+        { headers: responseHeaders("text/plain; charset=utf-8") },
       );
     }
 
-    // Default response
-    return new Response(
-      JSON.stringify({
-        application: "TrapCloud",
-        message: "Honeypot telemetry service is running.",
-        status: "operational"
-      }),
+    return jsonResponse(
       {
-        status: 200,
-        headers: {
-          "Content-Type": "application/json; charset=utf-8",
-          "Cache-Control": "no-store"
-        }
-      }
+        error: "Not found",
+        status: 404,
+      },
+      404,
     );
-  }
+  },
 };
