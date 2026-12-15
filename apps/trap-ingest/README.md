@@ -14,8 +14,8 @@ and cyber threat intelligence platform.
   it never authenticates or retains submitted values.
 - `GET /.env` - Returns a synthetic configuration decoy containing no real
   secrets.
-- Sanitized event metadata, risk scores, severity, and rule explanations are
-  written to D1 when the binding is available.
+- Sanitized event metadata, event-level risk scores, severity, and rule
+  explanations are written to D1 when the binding is available.
 - Existing events are backfilled by migration `0002_detection_results.sql`.
 - Unknown paths return JSON 404 responses.
 
@@ -28,6 +28,8 @@ and cyber threat intelligence platform.
 - Vitest
 
 ## Local development
+
+Use Node.js 20 or later for the current development toolchain.
 
 From this directory:
 
@@ -50,7 +52,7 @@ The local D1 database is created under Wrangler's local state directory.
 | TC-AUTH-001 | Decoy login submission | 20 |
 | TC-REC-001 | Synthetic configuration discovery | 25 |
 | TC-CLIENT-001 | Broad automation/tool heuristic | +5 |
-| TC-INPUT-001 | Request exceeds decoy form-body limit | +10 |
+| TC-INPUT-001 | Request exceeds the decoy form-body limit | +10 |
 
 Severity thresholds:
 
@@ -61,8 +63,9 @@ Severity thresholds:
 - 70-100: critical
 
 Scores are initial, explainable engineering heuristics. They are not calibrated
-probabilities and do not establish that a visitor is malicious. Correlation
-across events will be implemented separately.
+probabilities and do not establish that a visitor is malicious. A single event
+is scored independently; multi-event correlation will be implemented
+separately. Critical severity is reserved for future multi-signal detections.
 
 Single observations do not receive MITRE ATT&CK technique claims. Technique
 mapping is deferred until a correlation rule can establish stronger evidence.
@@ -103,8 +106,7 @@ Invoke-WebRequest -Uri "http://localhost:8787/admin/login" `
 The Worker emits a structured `TRAPCLOUD_OBSERVATION` line in the local
 Wrangler terminal. It records only whether the username and password fields
 were present, not their values. If the configured D1 binding is available,
-the minimized observation is persisted with its risk score and detection
-signals.
+the minimized observation is persisted with its score and detection signals.
 
 ## Telemetry and privacy safeguards
 
