@@ -5,18 +5,19 @@ and cyber threat intelligence platform.
 
 ## Current implementation
 
-- `GET /health` - JSON health check including D1 and detection status.
+- `GET /health` - Health check for D1, detection, correlation, and fingerprint configuration.
 - `GET /` - Service status.
 - `GET /admin/login` - Synthetic administration login decoy.
 - `GET /wp-admin` - Synthetic content-management login decoy.
 - `GET /phpmyadmin` - Synthetic database-administration login decoy.
 - `POST` to the three login routes - Records field-presence metadata only;
   it never authenticates or retains submitted values.
-- `GET /.env` - Returns a synthetic configuration decoy containing no real
-  secrets.
-- Sanitized event metadata, event-level risk scores, severity, and rule
-  explanations are written to D1 when the binding is available.
-- Existing events are backfilled by migration `0002_detection_results.sql`.
+- `GET /.env` - Returns a synthetic configuration decoy containing no real secrets.
+- Sanitized event metadata and explainable risk scores are persisted in D1.
+- HMAC-SHA-256 source fingerprints support short-window correlation without
+  storing or logging plaintext source IP addresses.
+- Correlated reconnaissance and repeated decoy-login patterns create incidents.
+- Incident evidence links events to the incident record.
 - Unknown paths return JSON 404 responses.
 
 ## Technology
@@ -25,11 +26,10 @@ and cyber threat intelligence platform.
 - Cloudflare Workers
 - Wrangler
 - Cloudflare D1
+- Web Crypto API (HMAC-SHA-256)
 - Vitest
 
 ## Local development
-
-Use Node.js 20 or later for the current development toolchain.
 
 From this directory:
 
@@ -42,7 +42,44 @@ npm run dev
 ```
 
 Wrangler serves the Worker locally, usually at http://localhost:8787.
-The local D1 database is created under Wrangler's local state directory.
+The local D1 database is stored under Wrangler's local state directory.
+
+## Local source fingerprint key
+
+For local correlation tests, create a local-only secret file in this directory.
+Do not commit this file or share its contents.
+
+In PowerShell:
+
+```powershell
+$bytes = New-Object byte[] 32
+[System.Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
+$key = [Convert]::ToBase64String($bytes)
+Set-Content -Path .dev.vars -Value "SOURCE_FINGERPRINT_KEY=$key"
+```
+
+The root `.gitignore` excludes `.dev.vars*`.
+
+The Worker reads Cloudflare's `CF-Connecting-IP` header and immediately
+transforms its value with HMAC-SHA-256 using this secret. Only the HMAC
+fingerprint is stored. The raw address is not stored or logged.
+
+For a local test, you can send the documentation-only IP address
+`203.0.113.42` in the `CF-Connecting-IP` header. Use this only against
+your local Worker. In a deployed Worker, Cloudflare supplies the visitor
+header; do not rely on user-controlled forwarded-for headers.
+
+## Correlation rules
+
+| Rule ID | Pattern | Window | Threshold | ATT&CK candidate |
+|---|---|---:|---:|---|
+| TC-CORR-RECON-001 | Distinct decoy endpoint interactions | 15 minutes | 3 endpoints | T1595 |
+| TC-CORR-BRUTE-001 | Decoy login submissions | 10 minutes | 5 submissions | T1110 |
+
+These are evidence-based behavioral candidates, not proof of malicious intent
+or attribution to a person. IP-based grouping can combine multiple people
+behind NAT, corporate gateways, VPNs, or shared proxies. ATT&CK mapping is
+shown only when the relevant correlation threshold is reached.
 
 ## Detection rules
 
@@ -62,77 +99,90 @@ Severity thresholds:
 - 40-69: high
 - 70-100: critical
 
-Scores are initial, explainable engineering heuristics. They are not calibrated
-probabilities and do not establish that a visitor is malicious. A single event
-is scored independently; multi-event correlation will be implemented
-separately. Critical severity is reserved for future multi-signal detections.
+Scores are initial, explainable engineering heuristics. They are not
+calibrated probabilities.
 
-Single observations do not receive MITRE ATT&CK technique claims. Technique
-mapping is deferred until a correlation rule can establish stronger evidence.
-
-## Local database inspection
-
-After generating test events, open a second terminal in this directory and run:
-
-```bash
-npm run db:inspect:local
-```
-
-To inspect all columns for the latest events:
-
-```bash
-npx wrangler d1 execute trapcloud-events --local --command "SELECT * FROM security_events ORDER BY occurred_at DESC LIMIT 10;"
-```
-
-## Safe test examples
-
-Open these paths in a browser:
-
-- http://localhost:8787/health
-- http://localhost:8787/admin/login
-- http://localhost:8787/wp-admin
-- http://localhost:8787/phpmyadmin
-- http://localhost:8787/.env
-
-To submit synthetic test data in PowerShell, use only dummy values:
-
-```powershell
-Invoke-WebRequest -Uri "http://localhost:8787/admin/login" `
-  -Method POST `
-  -ContentType "application/x-www-form-urlencoded" `
-  -Body "username=synthetic-test&password=not-a-real-password"
-```
-
-The Worker emits a structured `TRAPCLOUD_OBSERVATION` line in the local
-Wrangler terminal. It records only whether the username and password fields
-were present, not their values. If the configured D1 binding is available,
-the minimized observation is persisted with its score and detection signals.
-
-## Telemetry and privacy safeguards
-
-- Does not store or log source IP addresses.
-- Does not store raw request bodies, submitted usernames, or passwords.
-- Does not log cookies, authorization headers, query strings, or full
-  user-agent strings.
-- Reads at most 4 KiB of login request-body data in memory to identify
-  field presence, then discards the values.
-- Uses coarse Cloudflare country and ASN metadata when available.
-- Uses synthetic values only in the `/.env` decoy.
-- Does not execute, forward, or replay submitted payloads.
-- D1 write failures do not expose database error details to visitors.
-
-## Database schema
+## Database migrations
 
 Migrations are located in `migrations/`.
 
 - `0001_initial.sql` creates the sanitized event table and indexes.
 - `0002_detection_results.sql` adds event-level detection output and
   backfills prior test events with baseline scores.
+- `0003_incident_correlation.sql` adds the keyed source fingerprint column,
+  incidents, event-to-incident relationships, and supporting indexes.
 
-The database stores event identifiers, timestamps, routes, methods,
-categories, coarse country/ASN metadata, client category, bounded request
-size, field-presence indicators, risk scores, severity, and explainable
-detection signals. It does not store submitted values.
+Apply migrations locally:
+
+```bash
+npm run db:migrate:local
+```
+
+Inspect recent events:
+
+```bash
+npm run db:inspect:local
+```
+
+Inspect incidents:
+
+```bash
+npm run db:inspect:incidents
+```
+
+Inspect incident evidence links:
+
+```bash
+npm run db:inspect:incident-events
+```
+
+## Local correlation simulation
+
+Start the Worker after creating `.dev.vars` and applying migrations.
+
+In a second PowerShell window, set a documentation-only source address:
+
+```powershell
+$headers = @{ "CF-Connecting-IP" = "203.0.113.42" }
+```
+
+Generate three distinct endpoint observations:
+
+```powershell
+Invoke-WebRequest "http://localhost:8787/admin/login" -Headers $headers
+Invoke-WebRequest "http://localhost:8787/wp-admin" -Headers $headers
+Invoke-WebRequest "http://localhost:8787/.env" -Headers $headers
+```
+
+The third distinct endpoint should meet the initial reconnaissance correlation
+threshold if the local runtime passes the test header through to the Worker.
+
+Generate five synthetic login submissions from the same test source:
+
+```powershell
+1..5 | ForEach-Object {
+  Invoke-WebRequest -Uri "http://localhost:8787/admin/login" `
+    -Method POST `
+    -Headers $headers `
+    -ContentType "application/x-www-form-urlencoded" `
+    -Body "username=synthetic-test&password=not-a-real-password"
+}
+```
+
+These requests use synthetic values and target only your local Worker.
+
+## Telemetry and privacy safeguards
+
+- Does not store or log source IP addresses.
+- Does not store raw request bodies, submitted usernames, or passwords.
+- Does not log cookies, authorization headers, query strings, or full user-agent strings.
+- Reads at most 4 KiB of login request-body data in memory to identify field presence, then discards the values.
+- Uses coarse Cloudflare country and ASN metadata when available.
+- Uses a keyed HMAC source fingerprint for correlation; it is pseudonymous data,
+  not anonymous data.
+- Does not execute, forward, or replay submitted payloads.
+- Uses synthetic values only in the `/.env` decoy.
+- D1 write/correlation failures do not expose database details to visitors.
 
 ## Security principles
 
@@ -140,3 +190,5 @@ detection signals. It does not store submitted values.
 - Never use real credentials to test the decoys.
 - Never add real secrets to synthetic decoy responses.
 - Keep the administrative dashboard separate from public decoy routes.
+- Do not deploy until access control, rate limiting, retention, and billing
+  safeguards have been reviewed.
