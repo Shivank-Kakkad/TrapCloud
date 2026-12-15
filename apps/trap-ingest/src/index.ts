@@ -3,15 +3,28 @@
  * Cloud-Native Honeypot & Cyber Threat Intelligence Platform
  *
  * Service: trap-ingest
- * Purpose: Serve safe HTTP decoys and emit privacy-minimized observations.
+ * Purpose: Serve safe HTTP decoys and persist privacy-minimized observations.
  *
  * Security notes:
  * - Never authenticate users or store submitted credentials.
- * - Never log raw IP addresses, request bodies, query strings, or full user agents.
+ * - Never persist raw IP addresses, request bodies, query strings, or full user agents.
  * - Never execute or forward submitted payloads.
  */
 
 const MAX_LOGIN_BODY_BYTES = 4_096;
+
+interface D1PreparedStatement {
+  bind(...values: Array<string | number | null>): D1PreparedStatement;
+  run(): Promise<unknown>;
+}
+
+interface D1Database {
+  prepare(query: string): D1PreparedStatement;
+}
+
+interface Env {
+  DB?: D1Database;
+}
 
 type CloudflareRequest = Request & {
   cf?: {
@@ -121,30 +134,78 @@ function sourceMetadata(request: Request): {
   return { country, asn, clientCategory };
 }
 
-function emitObservation(
+async function emitObservation(
+  env: Env,
   request: Request,
   route: string,
   category: string,
   extra: Partial<LoginBodyMetadata> = {},
-): void {
+): Promise<void> {
   const source = sourceMetadata(request);
 
   // Deliberately exclude IP address, query string, full user-agent,
   // cookies, authorization headers, and request-body contents.
   const event = {
     eventId: crypto.randomUUID(),
-    observedAt: new Date().toISOString(),
+    occurredAt: new Date().toISOString(),
     route,
     method: request.method,
     category,
     sourceCountry: source.country,
     sourceAsn: source.asn,
     clientCategory: source.clientCategory,
-    ...extra,
+    bodyBytes: extra.bodyBytes ?? null,
+    usernameFieldPresent: extra.usernameFieldPresent ?? false,
+    passwordFieldPresent: extra.passwordFieldPresent ?? false,
+    tooLarge: extra.tooLarge ?? false,
   };
 
-  // Local development visibility only. Persistent D1 storage is a later step.
-  console.log("TRAPCLOUD_OBSERVATION", JSON.stringify(event));
+  // Retain a minimized event in D1 when the binding is available.
+  if (env.DB) {
+    try {
+      await env.DB.prepare(
+        `INSERT INTO security_events (
+          event_id,
+          occurred_at,
+          route,
+          http_method,
+          category,
+          source_country,
+          source_asn,
+          client_category,
+          body_bytes,
+          username_field_present,
+          password_field_present,
+          request_body_too_large
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+        .bind(
+          event.eventId,
+          event.occurredAt,
+          event.route,
+          event.method,
+          event.category,
+          event.sourceCountry,
+          event.sourceAsn,
+          event.clientCategory,
+          event.bodyBytes,
+          event.usernameFieldPresent ? 1 : 0,
+          event.passwordFieldPresent ? 1 : 0,
+          event.tooLarge ? 1 : 0,
+        )
+        .run();
+    } catch {
+      // Do not break a decoy response if persistence is temporarily unavailable.
+      // Avoid logging database error details or request information.
+      console.warn("TRAPCLOUD_D1_WRITE_FAILED");
+    }
+  }
+
+  // Local development visibility; this object contains only minimized metadata.
+  console.log(
+    "TRAPCLOUD_OBSERVATION",
+    JSON.stringify({ ...event, persisted: Boolean(env.DB) }),
+  );
 }
 
 async function inspectLoginBody(request: Request): Promise<LoginBodyMetadata> {
@@ -253,7 +314,7 @@ function methodNotAllowed(allowed: string): Response {
 }
 
 export default {
-  async fetch(request: Request): Promise<Response> {
+  async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
 
@@ -264,7 +325,8 @@ export default {
         service: "TrapCloud",
         component: "trap-ingest",
         status: "healthy",
-        version: "0.2.0",
+        version: "0.3.0",
+        databaseBinding: Boolean(env.DB),
         timestamp: new Date().toISOString(),
       });
     }
@@ -274,7 +336,7 @@ export default {
         application: "TrapCloud",
         component: "trap-ingest",
         status: "operational",
-        version: "0.2.0",
+        version: "0.3.0",
         message: "HTTP decoy service is ready.",
       });
     }
@@ -289,14 +351,15 @@ export default {
       const title = loginDecoys[path];
 
       if (request.method === "GET") {
-        emitObservation(request, path, "decoy_login_page_view");
+        await emitObservation(env, request, path, "decoy_login_page_view");
         return htmlResponse(loginPage(title, path));
       }
 
       if (request.method === "POST") {
         const metadata = await inspectLoginBody(request);
 
-        emitObservation(
+        await emitObservation(
+          env,
           request,
           path,
           "decoy_login_submission",
@@ -329,7 +392,7 @@ export default {
     if (path === "/.env") {
       if (request.method !== "GET") return methodNotAllowed("GET");
 
-      emitObservation(request, path, "configuration_file_discovery");
+      await emitObservation(env, request, path, "configuration_file_discovery");
 
       // Synthetic decoy values only. Never include real environment secrets.
       return new Response(
