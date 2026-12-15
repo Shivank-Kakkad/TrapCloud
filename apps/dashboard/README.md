@@ -42,17 +42,38 @@ Use Node.js 22.12 or later for the current Vite 8 toolchain.
 
 ## Local setup
 
-Start the Admin Worker first in its own terminal:
+Start all three local processes in separate PowerShell windows.
+
+### 1. Ingest Worker
+
+```powershell
+cd apps/trap-ingest
+npm install
+npm run typecheck
+npm test
+npm run db:migrate:local
+npm run dev
+```
+
+It should be available at `http://localhost:8787`. Keep the existing local
+`.dev.vars` containing `SOURCE_FINGERPRINT_KEY`; do not regenerate it unless
+you intentionally want to start a new local fingerprint namespace.
+
+### 2. Admin Worker
 
 ```powershell
 cd apps/trap-admin
 npm install
+npm run typecheck
+npm test
 npm run dev
 ```
 
-It should be available at `http://localhost:8788`.
+It should be available at `http://localhost:8788`. It shares the Ingest
+Worker's local D1 state directory. Keep the local `.dev.vars` containing
+`ADMIN_API_TOKEN`.
 
-In a second terminal, start the dashboard:
+### 3. Dashboard
 
 ```powershell
 cd apps/dashboard
@@ -93,7 +114,9 @@ This avoids changing the Admin API CORS policy during local development.
 
 ## Current scope
 
-The dashboard displays sanitized event metadata and analytics returned by `trap-admin`. The event view polls every 15 seconds while open. Geographic analytics are country-level aggregates, not a precise map or visitor location. The ATT&CK view displays only technique candidates returned from evidence-backed correlation rules; it is not a full ATT&CK matrix.
+The dashboard displays sanitized event metadata and analytics returned by `trap-admin`. The event view polls every 15 seconds while open. Generate controlled test observations against your own local Ingest Worker at `http://localhost:8787` to see new events appear. These may be synthetic test events; the application does not claim they are unsolicited attacks.
+
+Geographic analytics are country-level aggregates, not a precise map or visitor location. The ATT&CK view displays only technique candidates returned from evidence-backed correlation rules; it is not a full ATT&CK matrix.
 
 ## Deployment
 
