@@ -182,7 +182,8 @@ export async function correlateAndPersist(
                risk_score = ?,
                severity = ?,
                evidence_summary = ?,
-               attack_techniques = ?
+               attack_techniques = ?,
+               updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
            WHERE incident_id = ?`,
         )
         .bind(
