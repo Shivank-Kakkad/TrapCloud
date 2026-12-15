@@ -34,4 +34,18 @@ describe("TrapCloud admin API boundary", () => {
 
     expect(response.status).toBe(401);
   });
+  it.each([
+    "/api/events",
+    "/api/analytics/overview",
+    "/api/analytics/geography",
+    "/api/analytics/techniques",
+  ])("requires authentication for %s", async (path) => {
+    const response = await adminWorker.fetch(
+      new Request(`http://localhost:8788${path}`),
+      { ADMIN_API_TOKEN: "a-valid-local-admin-token-that-is-long-enough" } as never,
+    );
+
+    expect(response.status).toBe(401);
+  });
+
 });
