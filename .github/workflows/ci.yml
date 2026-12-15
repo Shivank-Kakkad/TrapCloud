@@ -1,0 +1,77 @@
+name: TrapCloud CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  ingest:
+    name: Ingest worker checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        working-directory: apps/trap-ingest
+        run: npm install
+      - name: TypeScript check
+        working-directory: apps/trap-ingest
+        run: npm run typecheck
+      - name: Detection and correlation tests
+        working-directory: apps/trap-ingest
+        run: npm test
+      - name: Apply local D1 migrations
+        working-directory: apps/trap-ingest
+        run: npm run db:migrate:local
+
+  admin:
+    name: Admin API checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        working-directory: apps/trap-admin
+        run: npm install
+      - name: TypeScript check
+        working-directory: apps/trap-admin
+        run: npm run typecheck
+      - name: Admin API tests
+        working-directory: apps/trap-admin
+        run: npm test
+      - name: Apply local D1 migrations
+        working-directory: apps/trap-admin
+        run: npm run db:migrate:local
+
+  dashboard:
+    name: Dashboard checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        working-directory: apps/dashboard
+        run: npm install
+      - name: Dashboard TypeScript check
+        working-directory: apps/dashboard
+        run: npm run typecheck
+      - name: Production build
+        working-directory: apps/dashboard
+        run: npm run build
