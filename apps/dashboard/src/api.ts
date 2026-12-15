@@ -149,3 +149,96 @@ export async function checkAdminHealth(): Promise<void> {
     throw new Error("The Admin API health check failed.");
   }
 }
+
+
+export interface SecurityEvent {
+  event_id: string;
+  occurred_at: string;
+  route: string;
+  http_method: string;
+  category: string;
+  source_country: string;
+  source_asn: number | null;
+  client_category: string;
+  body_bytes: number | null;
+  risk_score: number;
+  severity: string;
+  detection_signals: string | unknown[];
+  attack_techniques: string | string[];
+}
+
+export interface OverviewAnalytics {
+  totals: {
+    events: number;
+    incidents: number;
+    openIncidents: number;
+    investigatingIncidents: number;
+    highRiskIncidents: number;
+    eventsLastHour: number;
+    eventsLast24Hours: number;
+  };
+  recentEvents: Array<{
+    event_id: string;
+    occurred_at: string;
+    route: string;
+    category: string;
+    risk_score: number;
+    severity: string;
+  }>;
+  generatedAt: string;
+}
+
+export interface GeographyAnalytics {
+  countries: Array<{
+    country: string;
+    event_count: number;
+    network_count: number;
+    last_seen_at: string;
+  }>;
+  unknownLocationEvents: number;
+  totalEvents: number;
+  generatedAt: string;
+  interpretation: string;
+}
+
+export interface TechniqueAnalytics {
+  techniques: Array<{
+    techniqueId: string;
+    name: string;
+    tactic: string;
+    description: string;
+    incidentCount: number;
+    highestRisk: number;
+    incidentIds: string[];
+  }>;
+  generatedAt: string;
+  note: string;
+}
+
+export async function listSecurityEvents(
+  token: string,
+  limit = 100,
+): Promise<{ events: SecurityEvent[]; generatedAt: string }> {
+  return apiRequest(
+    token,
+    `/api/events?limit=${Math.max(1, Math.min(100, limit))}&offset=0`,
+  );
+}
+
+export async function getOverviewAnalytics(
+  token: string,
+): Promise<OverviewAnalytics> {
+  return apiRequest(token, "/api/analytics/overview");
+}
+
+export async function getGeographyAnalytics(
+  token: string,
+): Promise<GeographyAnalytics> {
+  return apiRequest(token, "/api/analytics/geography");
+}
+
+export async function getTechniqueAnalytics(
+  token: string,
+): Promise<TechniqueAnalytics> {
+  return apiRequest(token, "/api/analytics/techniques");
+}
