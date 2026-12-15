@@ -1,13 +1,13 @@
-import { FormEvent, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   addIncidentNote,
   checkAdminHealth,
   getIncidentDetail,
-  Incident,
-  IncidentDetail,
-  IncidentStatus,
   listIncidents,
   updateIncidentStatus,
+  type Incident,
+  type IncidentDetail,
+  type IncidentStatus,
 } from "./api";
 
 type View = "overview" | "incidents";
@@ -132,9 +132,8 @@ function IncidentPanel({
   const [panelError, setPanelError] = useState("");
   const [panelSuccess, setPanelSuccess] = useState("");
 
-  useMemo(() => {
+  useEffect(() => {
     if (detail) setStatusDraft(detail.incident.status);
-    return null;
   }, [detail?.incident.incident_id, detail?.incident.status]);
 
   async function saveNote(event: FormEvent<HTMLFormElement>) {
