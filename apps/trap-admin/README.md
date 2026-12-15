@@ -20,6 +20,12 @@ from the public honeypot ingest service.
 - `GET /health` - Minimal service health.
 - `GET /api/incidents` - List incidents; optional `status`, `severity`,
   `limit`, and `offset` query parameters.
+- `GET /api/events` - List recent sanitized security events; supports `limit`,
+  `offset`, and an optional validated `category` filter.
+- `GET /api/analytics/overview` - Event and incident totals, recent activity,
+  and time-window counts.
+- `GET /api/analytics/geography` - Aggregated country and ASN-count metadata.
+- `GET /api/analytics/techniques` - Incident-backed ATT&CK technique candidates.
 - `GET /api/incidents/:id` - Incident, linked events, notes and status history.
 - `PATCH /api/incidents/:id/status` - Change status to
   `open`, `investigating`, `resolved`, or `false_positive`.
@@ -101,7 +107,17 @@ npm test
 ```
 
 Tests cover bearer-token validation, the minimal health endpoint, and rejection
-of unauthenticated API access.
+of unauthenticated access to incident, event, and analytics APIs.
+
+## Analytics semantics
+
+- Event APIs never return source fingerprints or plaintext IP addresses.
+- Country data is coarse edge metadata and is not a precise physical location.
+- Technique mappings are candidates supported by correlation rules, not proof
+  of successful technique execution or actor attribution.
+- The event feed is designed for polling by the local dashboard; it is not a
+  WebSocket or push stream.
+
 
 ## Deployment gate
 
