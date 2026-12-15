@@ -161,6 +161,7 @@ async function emitObservation(
   };
 
   // Retain a minimized event in D1 when the binding is available.
+  let persisted = false;
   if (env.DB) {
     try {
       await env.DB.prepare(
@@ -194,6 +195,7 @@ async function emitObservation(
           event.tooLarge ? 1 : 0,
         )
         .run();
+      persisted = true;
     } catch {
       // Do not break a decoy response if persistence is temporarily unavailable.
       // Avoid logging database error details or request information.
@@ -204,7 +206,7 @@ async function emitObservation(
   // Local development visibility; this object contains only minimized metadata.
   console.log(
     "TRAPCLOUD_OBSERVATION",
-    JSON.stringify({ ...event, persisted: Boolean(env.DB) }),
+    JSON.stringify({ ...event, persisted }),
   );
 }
 
