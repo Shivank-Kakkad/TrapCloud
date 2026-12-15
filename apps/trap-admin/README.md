@@ -43,50 +43,68 @@ npm run dev
 
 The API runs at http://localhost:8788.
 
-Create a local-only `.dev.vars` file with a random token of at least 32 bytes:
+## Create a local admin token
 
-```dotenv
-ADMIN_API_TOKEN=replace-with-a-random-secret-at-least-32-bytes
+In PowerShell, from this directory, generate a random 32-byte token.
+This writes only to the ignored local `.dev.vars` file:
+
+```powershell
+$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+$bytes = New-Object byte[] 32
+$rng.GetBytes($bytes)
+$rng.Dispose()
+$token = [Convert]::ToBase64String($bytes)
+Set-Content -Path .dev.vars -Value "ADMIN_API_TOKEN=$token"
 ```
 
-Do not use the example value. Generate a random secret locally and never
-commit the file.
+Do not paste the token into chat, screenshots, GitHub, or the public README.
 
-## Example requests
+## Example API workflow
 
-PowerShell:
+Run the following in a second PowerShell window in this directory.
+It reads the token locally from `.dev.vars` without printing it:
 
 ```powershell
 $token = (Get-Content .dev.vars | Where-Object { $_ -match '^ADMIN_API_TOKEN=' }) -replace '^ADMIN_API_TOKEN=', ''
 $headers = @{ Authorization = "Bearer $token" }
 
-Invoke-RestMethod "http://localhost:8788/api/incidents" -Headers $headers
+# List recent incidents
+$result = Invoke-RestMethod "http://localhost:8788/api/incidents?limit=20" -Headers $headers
+$result.incidents | Format-Table incident_id, incident_type, status, severity, risk_score, event_count
+
+# Select the newest incident and retrieve its details
+$incidentId = $result.incidents[0].incident_id
+$detail = Invoke-RestMethod "http://localhost:8788/api/incidents/$incidentId" -Headers $headers
+$detail.events | Format-Table occurred_at, route, category, risk_score
+
+# Add a plain-text investigation note
+$noteBody = @{ note = "Reviewed the synthetic event sequence during local testing." } | ConvertTo-Json
+Invoke-RestMethod "http://localhost:8788/api/incidents/$incidentId/notes" -Method POST -Headers $headers -ContentType "application/json" -Body $noteBody
+
+# Move the incident to investigating
+$statusBody = @{ status = "investigating" } | ConvertTo-Json
+Invoke-RestMethod "http://localhost:8788/api/incidents/$incidentId/status" -Method PATCH -Headers $headers -ContentType "application/json" -Body $statusBody
+
+# Retrieve the incident again to see its note and status history
+Invoke-RestMethod "http://localhost:8788/api/incidents/$incidentId" -Headers $headers
 ```
 
-Incident details:
+Replace no IDs manually; the example selects the newest incident returned by D1.
+If the incident list is empty, generate local test events through `trap-ingest`
+first.
 
-```powershell
-Invoke-RestMethod "http://localhost:8788/api/incidents/INCIDENT-UUID" -Headers $headers
+## Tests
+
+```bash
+npm run typecheck
+npm test
 ```
 
-Add a note:
-
-```powershell
-$body = @{ note = "Reviewed the synthetic event sequence." } | ConvertTo-Json
-Invoke-RestMethod "http://localhost:8788/api/incidents/INCIDENT-UUID/notes" -Method POST -Headers $headers -ContentType "application/json" -Body $body
-```
-
-Update status:
-
-```powershell
-$body = @{ status = "investigating" } | ConvertTo-Json
-Invoke-RestMethod "http://localhost:8788/api/incidents/INCIDENT-UUID/status" -Method PATCH -Headers $headers -ContentType "application/json" -Body $body
-```
-
-Replace `INCIDENT-UUID` with a real ID returned by the list endpoint.
+Tests cover bearer-token validation, the minimal health endpoint, and rejection
+of unauthenticated API access.
 
 ## Deployment gate
 
-Do not deploy until the Worker has a production secret configured, Cloudflare
-Access is enabled for the Worker, and a review of access policy, database
-binding, logging, retention and free-tier usage has been completed.
+Do not deploy until a production secret is configured, Cloudflare Access is
+enabled for the Worker, and access policy, database binding, logging, retention,
+and free-tier usage have been reviewed.
