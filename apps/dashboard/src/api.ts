@@ -219,7 +219,7 @@ export async function listSecurityEvents(
   token: string,
   limit = 100,
 ): Promise<{ events: SecurityEvent[]; generatedAt: string }> {
-  return apiRequest(
+  return apiRequest<{ events: SecurityEvent[]; generatedAt: string }>(
     token,
     `/api/events?limit=${Math.max(1, Math.min(100, limit))}&offset=0`,
   );
@@ -228,17 +228,17 @@ export async function listSecurityEvents(
 export async function getOverviewAnalytics(
   token: string,
 ): Promise<OverviewAnalytics> {
-  return apiRequest(token, "/api/analytics/overview");
+  return apiRequest<OverviewAnalytics>(token, "/api/analytics/overview");
 }
 
 export async function getGeographyAnalytics(
   token: string,
 ): Promise<GeographyAnalytics> {
-  return apiRequest(token, "/api/analytics/geography");
+  return apiRequest<GeographyAnalytics>(token, "/api/analytics/geography");
 }
 
 export async function getTechniqueAnalytics(
   token: string,
 ): Promise<TechniqueAnalytics> {
-  return apiRequest(token, "/api/analytics/techniques");
+  return apiRequest<TechniqueAnalytics>(token, "/api/analytics/techniques");
 }
