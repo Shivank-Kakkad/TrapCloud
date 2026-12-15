@@ -349,3 +349,78 @@ button.nav-item { width: 100%; }
   .panel-score-grid strong { font-size: 18px; }
   .timeline-top { flex-direction: column; gap: 3px; }
 }
+
+
+/* v0.7.0 live event, geography, and ATT&CK views */
+.page-stack { display: grid; gap: 14px; }
+.events-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 14px; border: 1px solid #263640; border-radius: 8px; background: #101a22; }
+.events-toolbar > div { display: flex; align-items: center; gap: 8px; color: #9edcc9; font-family: var(--mono); font-size: 8px; letter-spacing: .55px; }
+.events-toolbar small { margin-left: 5px; color: #7c8d97; font-family: "DM Sans", sans-serif; font-size: 9px; letter-spacing: 0; }
+.events-toolbar select { max-width: 220px; padding: 8px 10px; border: 1px solid #2a3945; border-radius: 6px; color: #b9c7cf; background: #0d151d; font-size: 9px; }
+.events-card { padding: 0; overflow: hidden; }
+.events-heading { align-items: center; padding: 17px 18px; }
+.event-table-head, .event-table-row { display: grid; grid-template-columns: minmax(130px, 1.05fr) minmax(125px, .8fr) minmax(160px, 1.15fr) minmax(125px, .9fr) 45px; align-items: center; gap: 12px; }
+.event-table-head { min-height: 34px; padding: 0 18px; border-top: 1px solid #202b35; border-bottom: 1px solid #202b35; color: #647682; background: #0e161e; font-family: var(--mono); font-size: 7px; letter-spacing: .8px; }
+.event-table-row { min-height: 51px; padding: 9px 18px; border-bottom: 1px solid #1d2933; color: #95a5af; font-size: 9px; }
+.event-table-row time { color: #91a2ad; font-size: 8px; white-space: nowrap; }
+.event-table-row code { color: #c9d9df; font-family: var(--mono); font-size: 9px; }
+.event-category { color: #aebdc5; }
+.event-network { color: #8b9ba5; font-size: 8px; }
+.event-risk { justify-self: start; min-width: 25px; padding: 4px 6px; border-radius: 5px; font-family: var(--mono); font-size: 9px; text-align: center; }
+.event-risk.risk-low { color: #82d7bc; background: rgba(69,214,178,.09); }
+.event-risk.risk-medium { color: #8bc8e2; background: rgba(104,169,255,.09); }
+.event-risk.risk-high { color: #efbf7d; background: rgba(243,184,93,.1); }
+.event-risk.risk-critical { color: #ff9298; background: rgba(251,119,126,.1); }
+.privacy-note { padding: 11px 13px; border: 1px solid rgba(104,169,255,.17); border-radius: 7px; color: #8094a1; background: rgba(104,169,255,.045); font-size: 9px; line-height: 1.6; }
+.geo-summary-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 13px; }
+.geo-summary { display: grid; grid-template-columns: 31px 1fr; align-items: center; column-gap: 10px; padding: 15px; }
+.geo-summary .metric-icon { grid-row: span 2; }
+.geo-summary strong { color: #e9f0f3; font-family: Manrope, sans-serif; font-size: 22px; }
+.geo-summary > span:last-child { color: #84949e; font-size: 9px; }
+.geo-card { padding: 17px 0 0; overflow: hidden; }
+.geo-card > .card-heading { padding: 0 18px 16px; }
+.geo-list { padding: 3px 18px 15px; }
+.geo-row { display: grid; grid-template-columns: 42px minmax(105px, 1fr) minmax(100px, 2fr) 35px 55px; align-items: center; gap: 11px; min-height: 48px; border-bottom: 1px solid #1e2a34; }
+.geo-code { display: inline-grid; width: 30px; height: 24px; place-items: center; border: 1px solid #2b4944; border-radius: 5px; color: #8edbc7; background: rgba(69,214,178,.07); font-family: var(--mono); font-size: 9px; }
+.geo-name { color: #c5d2d9; font-size: 10px; }
+.geo-bar-track { height: 6px; overflow: hidden; border-radius: 5px; background: #25323c; }
+.geo-bar-track span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #2c967d, #62d8b7); }
+.geo-row strong { color: #e1e9ed; font-family: var(--mono); font-size: 10px; text-align: right; }
+.geo-row small { color: #7d8e98; font-size: 8px; text-align: right; }
+.geo-card .privacy-note { margin: 0 18px 17px; }
+.attack-card { padding: 17px 0 0; overflow: hidden; }
+.attack-card > .card-heading { padding: 0 18px 15px; }
+.attack-disclaimer { margin: 0 18px 15px; padding: 10px 12px; border: 1px solid rgba(243,184,93,.17); border-radius: 6px; color: #ad9b7b; background: rgba(243,184,93,.045); font-size: 9px; line-height: 1.55; }
+.technique-card { margin: 0 18px 12px; padding: 14px; border: 1px solid #2a3a44; border-radius: 8px; background: linear-gradient(145deg, #14212a, #101820); }
+.technique-card-top { display: flex; align-items: center; gap: 9px; }
+.technique-id { padding: 5px 7px; border: 1px solid rgba(69,214,178,.25); border-radius: 5px; color: #92e0cb; background: rgba(69,214,178,.08); font-family: var(--mono); font-size: 9px; }
+.technique-tactic { color: #9aabb5; font-size: 9px; }
+.technique-card-top .record-count { margin-left: auto; }
+.technique-card h3 { margin: 11px 0 5px; color: #e4edf1; font-family: Manrope, sans-serif; font-size: 14px; }
+.technique-card > p { margin: 0; color: #90a0aa; font-size: 10px; line-height: 1.6; }
+.technique-card-bottom { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-top: 13px; padding-top: 11px; border-top: 1px solid #25323b; color: #85949e; font-size: 9px; }
+.technique-card-bottom strong { margin-left: 5px; color: #e3c187; font-family: var(--mono); }
+.technique-incident-links { display: flex; flex-wrap: wrap; gap: 6px; }
+.technique-incident-links button { padding: 5px 7px; border: 1px solid #30434d; border-radius: 5px; color: #94cfc2; background: #13232a; font-family: var(--mono); font-size: 8px; }
+.technique-incident-links button:hover { border-color: #4f8e80; background: #19332f; }
+
+@media (max-width: 820px) {
+  .geo-summary-grid { grid-template-columns: 1fr 1fr; }
+  .event-table-head { display: none; }
+  .event-table-row { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; padding: 11px 14px; }
+  .event-table-row time { grid-column: 1; }
+  .event-table-row code { grid-column: 1; grid-row: 2; }
+  .event-category { grid-column: 1; grid-row: 3; }
+  .event-network { grid-column: 2; grid-row: 1 / span 2; }
+  .event-risk { grid-column: 2; grid-row: 3; justify-self: end; }
+}
+@media (max-width: 620px) {
+  .events-toolbar { align-items: flex-start; flex-direction: column; }
+  .events-toolbar > div { flex-wrap: wrap; }
+  .events-toolbar select { width: 100%; max-width: none; }
+  .geo-summary-grid { grid-template-columns: 1fr; }
+  .geo-row { grid-template-columns: 35px minmax(85px, 1fr) minmax(60px, 1.3fr) 28px; gap: 7px; }
+  .geo-row small { display: none; }
+  .technique-card-top { flex-wrap: wrap; }
+  .technique-card-top .record-count { margin-left: 0; }
+}
