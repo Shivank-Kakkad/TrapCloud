@@ -1,3 +1,5 @@
+import { evaluateObservation } from "./detection";
+
 /**
  * TrapCloud
  * Cloud-Native Honeypot & Cyber Threat Intelligence Platform
@@ -145,6 +147,12 @@ async function emitObservation(
 
   // Deliberately exclude IP address, query string, full user-agent,
   // cookies, authorization headers, and request-body contents.
+  const detection = evaluateObservation({
+    category,
+    clientCategory: source.clientCategory,
+    tooLarge: extra.tooLarge ?? false,
+  });
+
   const event = {
     eventId: crypto.randomUUID(),
     occurredAt: new Date().toISOString(),
@@ -158,6 +166,10 @@ async function emitObservation(
     usernameFieldPresent: extra.usernameFieldPresent ?? false,
     passwordFieldPresent: extra.passwordFieldPresent ?? false,
     tooLarge: extra.tooLarge ?? false,
+    riskScore: detection.riskScore,
+    severity: detection.severity,
+    detectionSignals: detection.signals,
+    attackTechniqueCandidates: detection.attackTechniqueCandidates,
   };
 
   // Retain a minimized event in D1 when the binding is available.
@@ -177,8 +189,12 @@ async function emitObservation(
           body_bytes,
           username_field_present,
           password_field_present,
-          request_body_too_large
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          request_body_too_large,
+          risk_score,
+          severity,
+          detection_signals,
+          attack_techniques
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
         .bind(
           event.eventId,
@@ -193,6 +209,10 @@ async function emitObservation(
           event.usernameFieldPresent ? 1 : 0,
           event.passwordFieldPresent ? 1 : 0,
           event.tooLarge ? 1 : 0,
+          event.riskScore,
+          event.severity,
+          JSON.stringify(event.detectionSignals),
+          JSON.stringify(event.attackTechniqueCandidates),
         )
         .run();
       persisted = true;
@@ -327,8 +347,9 @@ export default {
         service: "TrapCloud",
         component: "trap-ingest",
         status: "healthy",
-        version: "0.3.0",
+        version: "0.4.0",
         databaseBinding: Boolean(env.DB),
+        detectionEngine: "enabled",
         timestamp: new Date().toISOString(),
       });
     }
@@ -338,7 +359,7 @@ export default {
         application: "TrapCloud",
         component: "trap-ingest",
         status: "operational",
-        version: "0.3.0",
+        version: "0.4.0",
         message: "HTTP decoy service is ready.",
       });
     }
