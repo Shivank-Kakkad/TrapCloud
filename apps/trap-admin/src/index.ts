@@ -221,6 +221,195 @@ async function incidentDetails(
   });
 }
 
+
+async function listSecurityEvents(
+  request: Request,
+  env: Env,
+): Promise<Response> {
+  const url = new URL(request.url);
+  const limitValue = Number(url.searchParams.get("limit") ?? "50");
+  const offsetValue = Number(url.searchParams.get("offset") ?? "0");
+  const category = url.searchParams.get("category");
+  const limit = Number.isInteger(limitValue)
+    ? Math.max(1, Math.min(100, limitValue))
+    : 50;
+  const offset = Number.isInteger(offsetValue)
+    ? Math.max(0, Math.min(10_000, offsetValue))
+    : 0;
+
+  const conditions: string[] = [];
+  const values: string[] = [];
+
+  if (category) {
+    if (!/^[a-z_]{1,64}$/.test(category)) {
+      return json({ error: "Invalid category filter." }, 400);
+    }
+    conditions.push("category = ?");
+    values.push(category);
+  }
+
+  const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+  const rows = await env.DB.prepare(
+    `SELECT event_id, occurred_at, route, http_method, category,
+            source_country, source_asn, client_category, body_bytes,
+            username_field_present, password_field_present,
+            risk_score, severity, detection_signals, attack_techniques
+     FROM security_events
+     ${where}
+     ORDER BY occurred_at DESC
+     LIMIT ? OFFSET ?`,
+  )
+    .bind(...values, limit, offset)
+    .all<Record<string, unknown>>();
+
+  return json({
+    events: rows.results,
+    pagination: { limit, offset, returned: rows.results.length },
+    generatedAt: new Date().toISOString(),
+  });
+}
+
+async function overviewAnalytics(env: Env): Promise<Response> {
+  const [
+    eventTotal,
+    incidentsTotal,
+    openIncidents,
+    investigatingIncidents,
+    highRiskIncidents,
+    eventsLastHour,
+    eventsLastDay,
+    recentEvents,
+  ] = await Promise.all([
+    env.DB.prepare("SELECT COUNT(*) AS count FROM security_events").first<{ count: number }>(),
+    env.DB.prepare("SELECT COUNT(*) AS count FROM incidents").first<{ count: number }>(),
+    env.DB.prepare("SELECT COUNT(*) AS count FROM incidents WHERE status = 'open'").first<{ count: number }>(),
+    env.DB.prepare("SELECT COUNT(*) AS count FROM incidents WHERE status = 'investigating'").first<{ count: number }>(),
+    env.DB.prepare("SELECT COUNT(*) AS count FROM incidents WHERE severity IN ('high', 'critical')").first<{ count: number }>(),
+    env.DB.prepare("SELECT COUNT(*) AS count FROM security_events WHERE occurred_at >= datetime('now', '-1 hour')").first<{ count: number }>(),
+    env.DB.prepare("SELECT COUNT(*) AS count FROM security_events WHERE occurred_at >= datetime('now', '-1 day')").first<{ count: number }>(),
+    env.DB.prepare(
+      `SELECT event_id, occurred_at, route, category, risk_score, severity
+       FROM security_events
+       ORDER BY occurred_at DESC
+       LIMIT 8`,
+    ).all<Record<string, unknown>>(),
+  ]);
+
+  return json({
+    totals: {
+      events: eventTotal?.count ?? 0,
+      incidents: incidentsTotal?.count ?? 0,
+      openIncidents: openIncidents?.count ?? 0,
+      investigatingIncidents: investigatingIncidents?.count ?? 0,
+      highRiskIncidents: highRiskIncidents?.count ?? 0,
+      eventsLastHour: eventsLastHour?.count ?? 0,
+      eventsLast24Hours: eventsLastDay?.count ?? 0,
+    },
+    recentEvents: recentEvents.results,
+    generatedAt: new Date().toISOString(),
+  });
+}
+
+async function geographicAnalytics(env: Env): Promise<Response> {
+  const rows = await env.DB.prepare(
+    `SELECT source_country AS country,
+            COUNT(*) AS event_count,
+            COUNT(DISTINCT source_asn) AS network_count,
+            MAX(occurred_at) AS last_seen_at
+     FROM security_events
+     GROUP BY source_country
+     ORDER BY event_count DESC
+     LIMIT 30`,
+  ).all<Record<string, unknown>>();
+
+  const countries = rows.results.filter(
+    (row) => typeof row.country === "string" && row.country !== "unknown",
+  );
+  const unknown = rows.results.find((row) => row.country === "unknown");
+
+  return json({
+    countries,
+    unknownLocationEvents: unknown?.event_count ?? 0,
+    totalEvents: rows.results.reduce(
+      (sum, row) => sum + Number(row.event_count ?? 0),
+      0,
+    ),
+    generatedAt: new Date().toISOString(),
+    interpretation:
+      "Country is coarse request metadata, not a visitor's precise physical location or identity.",
+  });
+}
+
+async function techniqueAnalytics(env: Env): Promise<Response> {
+  const rows = await env.DB.prepare(
+    `SELECT incident_id, incident_type, title, severity,
+            risk_score, attack_techniques
+     FROM incidents
+     ORDER BY last_seen_at DESC
+     LIMIT 500`,
+  ).all<Record<string, unknown>>();
+
+  const definitions: Record<string, { name: string; tactic: string; description: string }> = {
+    T1595: {
+      name: "Active Scanning",
+      tactic: "Reconnaissance",
+      description: "Observed multi-endpoint decoy access pattern consistent with active scanning.",
+    },
+    T1110: {
+      name: "Brute Force",
+      tactic: "Credential Access",
+      description: "Repeated submissions to non-functional decoy authentication forms.",
+    },
+  };
+
+  const aggregated = new Map<string, {
+    techniqueId: string;
+    name: string;
+    tactic: string;
+    description: string;
+    incidentCount: number;
+    highestRisk: number;
+    incidentIds: string[];
+  }>();
+
+  for (const row of rows.results) {
+    let techniques: string[] = [];
+    try {
+      const parsed = typeof row.attack_techniques === "string"
+        ? JSON.parse(row.attack_techniques) as unknown
+        : row.attack_techniques;
+      if (Array.isArray(parsed)) techniques = parsed.filter((item): item is string => typeof item === "string");
+    } catch {
+      techniques = [];
+    }
+
+    for (const techniqueId of techniques) {
+      const definition = definitions[techniqueId];
+      if (!definition) continue;
+
+      const current = aggregated.get(techniqueId) ?? {
+        techniqueId,
+        ...definition,
+        incidentCount: 0,
+        highestRisk: 0,
+        incidentIds: [],
+      };
+      current.incidentCount += 1;
+      current.highestRisk = Math.max(current.highestRisk, Number(row.risk_score ?? 0));
+      current.incidentIds.push(String(row.incident_id));
+      aggregated.set(techniqueId, current);
+    }
+  }
+
+  return json({
+    techniques: Array.from(aggregated.values()).sort(
+      (left, right) => right.incidentCount - left.incidentCount,
+    ),
+    generatedAt: new Date().toISOString(),
+    note: "Technique associations are evidence-based candidates from correlation rules, not proof of actor identity or successful execution.",
+  });
+}
+
 async function updateIncidentStatus(
   request: Request,
   incidentId: string,
@@ -333,11 +522,15 @@ export default {
         service: "TrapCloud",
         component: "trap-admin",
         status: "operational",
-        version: "0.6.0",
-        message: "Private incident investigation API.",
+        version: "0.7.0",
+        message: "Private incident investigation and analytics API.",
         health: "/health",
         endpoints: [
           "GET /api/incidents",
+          "GET /api/events",
+          "GET /api/analytics/overview",
+          "GET /api/analytics/geography",
+          "GET /api/analytics/techniques",
           "GET /api/incidents/:id",
           "PATCH /api/incidents/:id/status",
           "POST /api/incidents/:id/notes"
@@ -351,7 +544,7 @@ export default {
         service: "TrapCloud",
         component: "trap-admin",
         status: "operational",
-        version: "0.6.0",
+        version: "0.7.0",
       });
     }
 
@@ -366,6 +559,22 @@ export default {
     try {
       if (url.pathname === "/api/incidents" && request.method === "GET") {
         return await listIncidents(request, env);
+      }
+
+      if (url.pathname === "/api/events" && request.method === "GET") {
+        return await listSecurityEvents(request, env);
+      }
+
+      if (url.pathname === "/api/analytics/overview" && request.method === "GET") {
+        return await overviewAnalytics(env);
+      }
+
+      if (url.pathname === "/api/analytics/geography" && request.method === "GET") {
+        return await geographicAnalytics(env);
+      }
+
+      if (url.pathname === "/api/analytics/techniques" && request.method === "GET") {
+        return await techniqueAnalytics(env);
       }
 
       const match = /^\/api\/incidents\/([^/]+)(?:\/(status|notes))?$/.exec(
