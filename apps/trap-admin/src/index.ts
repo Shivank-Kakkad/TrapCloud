@@ -9,6 +9,7 @@ interface D1PreparedStatement {
 
 interface D1Database {
   prepare(query: string): D1PreparedStatement;
+  batch(statements: D1PreparedStatement[]): Promise<unknown[]>;
 }
 
 interface Env {
@@ -255,21 +256,19 @@ async function updateIncidentStatus(
 
   const timestamp = new Date().toISOString();
 
-  await env.DB.prepare(
-    `UPDATE incidents
-     SET status = ?, updated_at = ?
-     WHERE incident_id = ?`,
-  )
-    .bind(status, timestamp, incidentId)
-    .run();
-
-  await env.DB.prepare(
-    `INSERT INTO incident_status_history (
-       history_id, incident_id, previous_status, new_status, actor_label, changed_at
-     ) VALUES (?, ?, ?, ?, 'admin', ?)`,
-  )
-    .bind(crypto.randomUUID(), incidentId, incident.status, status, timestamp)
-    .run();
+  // Apply the status change and its audit entry atomically.
+  await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE incidents
+       SET status = ?, updated_at = ?
+       WHERE incident_id = ?`,
+    ).bind(status, timestamp, incidentId),
+    env.DB.prepare(
+      `INSERT INTO incident_status_history (
+         history_id, incident_id, previous_status, new_status, actor_label, changed_at
+       ) VALUES (?, ?, ?, ?, 'admin', ?)`,
+    ).bind(crypto.randomUUID(), incidentId, incident.status, status, timestamp),
+  ]);
 
   return json({
     incidentId,
