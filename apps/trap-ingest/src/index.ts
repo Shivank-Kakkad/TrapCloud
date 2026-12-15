@@ -244,8 +244,10 @@ function methodNotAllowed(allowed: string): Response {
   return new Response("Method not allowed", {
     status: 405,
     headers: {
-      ...Object.fromEntries(responseHeaders("text/plain; charset=utf-8")),
-      Allow: allowed,
+      "Content-Type": "text/plain; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Allow": allowed,
     },
   });
 }
