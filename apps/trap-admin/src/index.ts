@@ -328,6 +328,24 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
 
+    if (url.pathname === "/" && request.method === "GET") {
+      return json({
+        service: "TrapCloud",
+        component: "trap-admin",
+        status: "operational",
+        version: "0.6.0",
+        message: "Private incident investigation API.",
+        health: "/health",
+        endpoints: [
+          "GET /api/incidents",
+          "GET /api/incidents/:id",
+          "PATCH /api/incidents/:id/status",
+          "POST /api/incidents/:id/notes"
+        ],
+        authentication: "Bearer token required for /api/* routes"
+      });
+    }
+
     if (url.pathname === "/health" && request.method === "GET") {
       return json({
         service: "TrapCloud",
