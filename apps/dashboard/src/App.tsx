@@ -462,7 +462,7 @@ export default function App() {
   }
 
   async function refreshSelected() {
-    await refreshIncidents();
+    await refreshWorkspace();
     if (selectedDetail) {
       const updated = await getIncidentDetail(token, selectedDetail.incident.incident_id);
       setSelectedDetail(updated);
@@ -488,6 +488,12 @@ export default function App() {
   const averageRisk = incidents.length
     ? Math.round(incidents.reduce((sum, incident) => sum + incident.risk_score, 0) / incidents.length)
     : 0;
+
+  const filteredEvents = useMemo(() => {
+    return events.filter((event) =>
+      eventCategory === "all" || event.category === eventCategory,
+    );
+  }, [events, eventCategory]);
 
   const filteredIncidents = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -558,9 +564,10 @@ export default function App() {
         <div className="nav-label">MONITOR</div>
         <nav className="main-nav" aria-label="Main navigation">
           <button className={view === "overview" ? "nav-item active" : "nav-item"} onClick={() => setView("overview")} type="button"><span className="nav-icon">◫</span> Overview</button>
+          <button className={view === "events" ? "nav-item active" : "nav-item"} onClick={() => setView("events")} type="button"><span className="nav-icon">⌁</span> Live events <span className="nav-count">{events.length}</span></button>
           <button className={view === "incidents" ? "nav-item active" : "nav-item"} onClick={() => setView("incidents")} type="button"><span className="nav-icon">◎</span> Incidents <span className="nav-count">{incidents.length}</span></button>
-          <div className="nav-item nav-disabled"><span className="nav-icon">⌖</span> Threat intelligence <span className="soon-tag">SOON</span></div>
-          <div className="nav-item nav-disabled"><span className="nav-icon">▦</span> MITRE ATT&CK <span className="soon-tag">SOON</span></div>
+          <button className={view === "geography" ? "nav-item active" : "nav-item"} onClick={() => setView("geography")} type="button"><span className="nav-icon">⌖</span> Geo intelligence</button>
+          <button className={view === "attack" ? "nav-item active" : "nav-item"} onClick={() => setView("attack")} type="button"><span className="nav-icon">▦</span> MITRE ATT&CK</button>
         </nav>
         <div className="nav-label management-label">MANAGE</div>
         <div className="nav-item nav-disabled"><span className="nav-icon">⌘</span> Detection rules <span className="soon-tag">SOON</span></div>
@@ -573,7 +580,7 @@ export default function App() {
 
       <main className="main-content">
         <header className="topbar">
-          <div className="breadcrumbs"><span>Workspace</span><b>/</b><strong>{view === "overview" ? "Overview" : "Incident management"}</strong></div>
+          <div className="breadcrumbs"><span>Workspace</span><b>/</b><strong>{{overview:"Overview",incidents:"Incident management",events:"Live event monitoring",geography:"Geographic intelligence",attack:"MITRE ATT&CK explorer"}[view]}</strong></div>
           <div className="topbar-actions"><span className="environment-chip"><i /> LOCAL ENVIRONMENT</span><button className="button button-secondary refresh-button" onClick={() => refreshWorkspace(true)} type="button" disabled={loading}><span className={loading ? "refresh-spin" : ""}>↻</span> Refresh data</button><span className="top-avatar">SA</span></div>
         </header>
 
@@ -581,8 +588,14 @@ export default function App() {
           <section className="page-heading">
             <div>
               <div className="eyebrow">SECURITY OPERATIONS CENTER <span>•</span> LIVE WORKSPACE</div>
-              <h1>{view === "overview" ? "Security overview" : "Incident management"}</h1>
-              <p>{view === "overview" ? "Monitor suspicious activity and review the security posture of your honeypot environment." : "Investigate correlated activity, review evidence and manage incident workflows."}</p>
+              <h1>{{overview:"Security overview",incidents:"Incident management",events:"Live event monitoring",geography:"Geographic intelligence",attack:"MITRE ATT&CK explorer"}[view]}</h1>
+              <p>{{
+                overview:"Monitor suspicious activity and review the security posture of your honeypot environment.",
+                incidents:"Investigate correlated activity, review evidence and manage incident workflows.",
+                events:"Review sanitized honeypot observations as they arrive. This view refreshes every 15 seconds.",
+                geography:"Explore coarse country and network metadata associated with observed requests.",
+                attack:"Review ATT&CK technique candidates supported by correlated incident evidence."
+              }[view]}</p>
             </div>
             <div className="heading-meta"><span className="live-dot" /> CONNECTED <small>Local API · Port 8788</small></div>
           </section>
@@ -591,10 +604,10 @@ export default function App() {
           {notice && <div className="inline-alert alert-success page-alert">{notice}<button onClick={() => setNotice("")} type="button">×</button></div>}
 
           <section className="metrics-grid">
-            <MetricCard label="Total incidents" value={incidents.length} detail="From Admin API" icon="◎" tone="teal" />
-            <MetricCard label="Open incidents" value={openCount} detail="Awaiting review" icon="◷" tone="amber" />
-            <MetricCard label="Investigating" value={investigatingCount} detail="Analyst assigned" icon="⌕" tone="blue" />
-            <MetricCard label="High-risk incidents" value={highRiskCount} detail={`Average risk ${averageRisk}/100`} icon="⚑" tone="red" />
+            <MetricCard label="Events last 24 hours" value={overviewAnalytics?.totals.eventsLast24Hours ?? events.length} detail="Sanitized observations" icon="⌁" tone="teal" />
+            <MetricCard label="Total incidents" value={overviewAnalytics?.totals.incidents ?? incidents.length} detail="Correlated findings" icon="◎" tone="blue" />
+            <MetricCard label="Open incidents" value={overviewAnalytics?.totals.openIncidents ?? openCount} detail={`${investigatingCount} investigating`} icon="◷" tone="amber" />
+            <MetricCard label="High-risk incidents" value={overviewAnalytics?.totals.highRiskIncidents ?? highRiskCount} detail={`Average risk ${averageRisk}/100`} icon="⚑" tone="red" />
           </section>
 
           {view === "overview" ? (
@@ -637,7 +650,7 @@ export default function App() {
                 {!incidents.length && <div className="empty-state"><span>◎</span><strong>No incidents yet</strong><p>Generate controlled activity against your local honeypot to populate this dashboard.</p></div>}
               </section>
             </>
-          ) : (
+          ) : view === "incidents" ? (
             <section className="surface-card incidents-card">
               <div className="card-heading"><div><h2>All incidents</h2><p>{filteredIncidents.length} matching records</p></div><span className="record-count">{incidents.length} total</span></div>
               <div className="filter-row">
@@ -648,6 +661,75 @@ export default function App() {
               <div className="table-header"><span>INCIDENT</span><span>LAST SEEN</span><span>SEVERITY</span><span>RISK SCORE</span><span>STATUS</span><span /></div>
               {filteredIncidents.map((incident) => <IncidentRow incident={incident} onOpen={openIncident} key={incident.incident_id} />)}
               {!filteredIncidents.length && <div className="empty-state"><span>⌕</span><strong>No matching incidents</strong><p>Try changing the search or filters.</p></div>}
+            </section>
+          ) : view === "events" ? (
+            <div className="page-stack">
+              <div className="events-toolbar">
+                <div><span className="live-dot" /> POLLING EVERY 15 SECONDS <small>Last updated: {formatDate(lastEventsUpdated)}</small></div>
+                <select value={eventCategory} onChange={(event) => setEventCategory(event.target.value)} aria-label="Filter events by category">
+                  <option value="all">All event categories</option>
+                  <option value="decoy_login_page_view">Decoy page views</option>
+                  <option value="decoy_login_submission">Login submissions</option>
+                  <option value="configuration_file_discovery">Configuration discovery</option>
+                </select>
+              </div>
+              <EventTable events={filteredEvents} onRefresh={() => void refreshEvents()} loading={eventsLoading} />
+              <div className="privacy-note">Only minimized event metadata is displayed. Source IP addresses and source fingerprints are never returned by this API.</div>
+            </div>
+          ) : view === "geography" ? (
+            <div className="page-stack">
+              <section className="geo-summary-grid">
+                <article className="surface-card geo-summary"><span className="metric-icon teal">◎</span><strong>{geographyAnalytics?.countries.length ?? 0}</strong><span>Countries with metadata</span></article>
+                <article className="surface-card geo-summary"><span className="metric-icon blue">⌁</span><strong>{geographyAnalytics?.countries.reduce((sum, item) => sum + Number(item.network_count), 0) ?? 0}</strong><span>Country-level network counts</span></article>
+                <article className="surface-card geo-summary"><span className="metric-icon amber">?</span><strong>{geographyAnalytics?.unknownLocationEvents ?? 0}</strong><span>Events with unknown country</span></article>
+              </section>
+              <section className="surface-card geo-card">
+                <div className="card-heading"><div><h2>Observed request geography</h2><p>Aggregated country metadata from the request edge</p></div><span className="record-count">{geographyAnalytics?.totalEvents ?? 0} events</span></div>
+                {(geographyAnalytics?.countries ?? []).length ? (
+                  <div className="geo-list">
+                    {(() => {
+                      const maximum = Math.max(1, ...(geographyAnalytics?.countries ?? []).map((item) => Number(item.event_count)));
+                      return (geographyAnalytics?.countries ?? []).map((item) => (
+                        <div className="geo-row" key={item.country}>
+                          <span className="geo-code">{item.country}</span>
+                          <span className="geo-name">{countryName(item.country)}</span>
+                          <span className="geo-bar-track"><span style={{ width: `${(Number(item.event_count) / maximum) * 100}%` }} /></span>
+                          <strong>{item.event_count}</strong>
+                          <small>{item.network_count} ASNs</small>
+                        </div>
+                      ));
+                    })()}
+                  </div>
+                ) : <div className="empty-state"><span>⌖</span><strong>No country metadata available</strong><p>Country aggregates will appear when events arrive through Cloudflare's edge metadata.</p></div>}
+                <div className="privacy-note">{geographyAnalytics?.interpretation ?? "Country-level request metadata is approximate."} This is not a visitor's precise physical location.</div>
+              </section>
+            </div>
+          ) : (
+            <section className="surface-card attack-card">
+              <div className="card-heading"><div><h2>Technique candidates</h2><p>ATT&CK associations created by TrapCloud correlation rules</p></div><span className="record-count">{techniqueAnalytics?.techniques.length ?? 0} mapped</span></div>
+              <div className="attack-disclaimer">These are evidence-based behavior candidates, not proof of successful technique execution or attribution to an actor.</div>
+              {(techniqueAnalytics?.techniques ?? []).map((technique) => (
+                <article className="technique-card" key={technique.techniqueId}>
+                  <div className="technique-card-top">
+                    <span className="technique-id">{technique.techniqueId}</span>
+                    <span className="technique-tactic">{technique.tactic}</span>
+                    <span className="record-count">{technique.incidentCount} incidents</span>
+                  </div>
+                  <h3>{technique.name}</h3>
+                  <p>{technique.description}</p>
+                  <div className="technique-card-bottom">
+                    <span>Highest associated risk <strong>{technique.highestRisk}/100</strong></span>
+                    <div className="technique-incident-links">
+                      {technique.incidentIds.map((id) => {
+                        const incident = incidents.find((item) => item.incident_id === id);
+                        return incident ? <button type="button" key={id} onClick={() => void openIncident(incident)}>{id.slice(0, 8)} ↗</button> : null;
+                      })}
+                    </div>
+                  </div>
+                </article>
+              ))}
+              {!(techniqueAnalytics?.techniques ?? []).length && <div className="empty-state"><span>▦</span><strong>No ATT&CK candidates yet</strong><p>Technique candidates appear after correlation rules generate incidents with mapped evidence.</p></div>}
+              <div className="privacy-note">{techniqueAnalytics?.note ?? "Mappings are derived from correlation evidence."}</div>
             </section>
           )}
 
