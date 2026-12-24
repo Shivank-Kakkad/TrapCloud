@@ -2,6 +2,7 @@ import { evaluateObservation } from "./detection";
 import { fingerprintSource } from "./fingerprint";
 import { correlateAndPersist } from "./correlation";
 import { allowObservation, type RateLimitBinding } from "./rate-limit";
+import { runRetentionCleanup } from "./retention";
 
 /**
  * TrapCloud
@@ -394,7 +395,7 @@ export default {
         service: "TrapCloud",
         component: "trap-ingest",
         status: "healthy",
-        version: "0.5.0",
+        version: "0.6.0",
         databaseBinding: Boolean(env.DB),
         detectionEngine: "enabled",
         correlationEngine: "enabled",
@@ -412,7 +413,7 @@ export default {
         application: "TrapCloud",
         component: "trap-ingest",
         status: "operational",
-        version: "0.5.0",
+        version: "0.6.0",
         message: "HTTP decoy service is ready.",
       });
     }
@@ -484,5 +485,27 @@ export default {
       },
       404,
     );
+  },
+
+  async scheduled(controller: ScheduledController, env: Env): Promise<void> {
+    if (!env.DB) {
+      console.warn("TRAPCLOUD_RETENTION_DB_UNAVAILABLE");
+      return;
+    }
+
+    try {
+      const result = await runRetentionCleanup(env.DB, {
+        now: new Date(controller.scheduledTime),
+      });
+
+      // Emit only aggregate deletion counts and cutoffs; never row IDs or
+      // source identifiers. Cron runs daily at 03:15 UTC in deployed config.
+      console.log(
+        "TRAPCLOUD_RETENTION_COMPLETED",
+        JSON.stringify(result),
+      );
+    } catch {
+      console.warn("TRAPCLOUD_RETENTION_FAILED");
+    }
   },
 };
