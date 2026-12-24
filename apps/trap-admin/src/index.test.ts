@@ -13,7 +13,7 @@ describe("TrapCloud admin API boundary", () => {
       service: "TrapCloud",
       component: "trap-admin",
       status: "operational",
-      version: "0.7.0",
+      version: "0.8.0",
     });
   });
 
