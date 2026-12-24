@@ -6,8 +6,9 @@ from the public honeypot ingest service.
 ## Security
 
 - Every `/api/*` endpoint requires a bearer token.
-- The token must be at least 32 UTF-8 bytes.
-- Store it in local `.dev.vars` or as a Cloudflare Worker secret.
+- The local development token must be at least 32 UTF-8 bytes.
+- Local development: store the token in `.dev.vars`; the existing local flow remains compatible when `AUTH_MODE` is unset or set to `local-token`.
+- Production: set `AUTH_MODE=cloudflare-access`, `CF_ACCESS_TEAM_DOMAIN`, and `CF_ACCESS_AUD`. In this mode, only a valid `Cf-Access-Jwt-Assertion` is accepted; there is no bearer-token fallback.
 - Never commit the token or `.dev.vars`.
 - The deployed Worker must additionally be protected with Cloudflare Access.
 - No CORS policy is enabled.
@@ -48,6 +49,33 @@ npm run dev
 ```
 
 The API runs at http://localhost:8788.
+
+## Cloudflare Access production mode
+
+The Admin Worker supports Cloudflare Access JWT verification using the
+`jose` library and Cloudflare's published rotating JWKS endpoint. Before
+enabling this mode:
+
+1. Create an Access self-hosted application for the eventual console hostname.
+2. Configure an allow policy restricted to the intended operator identity.
+3. Copy the exact team domain, for example
+   `https://your-team.cloudflareaccess.com`.
+4. Copy the application's exact AUD tag.
+5. Protect the console hostname with Access at the edge.
+6. Set these non-secret Worker variables in the production Wrangler
+   configuration:
+
+```jsonc
+"vars": {
+  "AUTH_MODE": "cloudflare-access",
+  "CF_ACCESS_TEAM_DOMAIN": "https://your-team.cloudflareaccess.com",
+  "CF_ACCESS_AUD": "paste-the-exact-application-aud-tag"
+}
+```
+
+Do not set `ADMIN_API_TOKEN` in the production Worker. Do not deploy this mode
+until the Access application and restrictive policy are active. The Worker
+validates the assertion's signature, issuer, audience, and expiration.
 
 ## Create a local admin token
 
