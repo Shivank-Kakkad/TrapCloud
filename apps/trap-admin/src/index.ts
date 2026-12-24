@@ -528,7 +528,7 @@ export default {
         service: "TrapCloud",
         component: "trap-admin",
         status: "operational",
-        version: "0.7.0",
+        version: "0.8.0",
         message: "Private incident investigation and analytics API.",
         health: "/health",
         endpoints: [
@@ -550,7 +550,7 @@ export default {
         service: "TrapCloud",
         component: "trap-admin",
         status: "operational",
-        version: "0.7.0",
+        version: "0.8.0",
       });
     }
 
