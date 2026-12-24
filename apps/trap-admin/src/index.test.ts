@@ -17,6 +17,28 @@ describe("TrapCloud admin API boundary", () => {
     });
   });
 
+  it("reports local token authentication mode by default", async () => {
+    const response = await adminWorker.fetch(
+      new Request("http://localhost:8788/"),
+      {} as never,
+    );
+    await expect(response.json()).resolves.toMatchObject({
+      authenticationMode: "local-token",
+      authentication: "Bearer token required for /api/* routes",
+    });
+  });
+
+  it("reports Cloudflare Access mode when configured", async () => {
+    const response = await adminWorker.fetch(
+      new Request("http://localhost:8788/"),
+      { AUTH_MODE: "cloudflare-access" } as never,
+    );
+    await expect(response.json()).resolves.toMatchObject({
+      authenticationMode: "cloudflare-access",
+      authentication: "Cloudflare Access JWT required for /api/* routes",
+    });
+  });
+
   it("rejects incident listing without a bearer token", async () => {
     const response = await adminWorker.fetch(
       new Request("http://localhost:8788/api/incidents"),
