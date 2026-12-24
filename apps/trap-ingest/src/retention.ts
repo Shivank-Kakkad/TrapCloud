@@ -1,12 +1,11 @@
 /**
  * Bounded D1 retention cleanup.
  *
- * Order matters:
- * 1. Purge only old resolved/false-positive incidents. Their notes, status
- *    history, and evidence links are removed through ON DELETE CASCADE.
- * 2. Purge old security events only when no incident still references them.
+ * Delete dependent rows in small batches before deleting closed incidents.
+ * This avoids one parent DELETE cascading through an unbounded number of
+ * evidence links, notes, or status-history rows.
  *
- * Open and investigating incidents are never selected for deletion.
+ * Open and investigating incidents, and their evidence, are never selected.
  */
 
 export interface RetentionStatement {
@@ -29,6 +28,9 @@ export interface RetentionOptions {
 export interface RetentionResult {
   eventCutoff: string;
   closedIncidentCutoff: string;
+  notesDeleted: number;
+  statusHistoryDeleted: number;
+  evidenceLinksDeleted: number;
   closedIncidentsDeleted: number;
   unlinkedEventsDeleted: number;
   batchSize: number;
@@ -57,11 +59,7 @@ async function deleteInBatches(
   let total = 0;
 
   for (let batch = 0; batch < maxBatches; batch += 1) {
-    const result = await db
-      .prepare(query)
-      .bind(cutoff, batchSize)
-      .run();
-
+    const result = await db.prepare(query).bind(cutoff, batchSize).run();
     const changes = readChanges(result);
     total += changes;
 
@@ -70,6 +68,9 @@ async function deleteInBatches(
 
   return total;
 }
+
+const ELIGIBLE_INCIDENT = `incident.status IN ('resolved', 'false_positive')
+  AND incident.updated_at < ?`;
 
 export async function runRetentionCleanup(
   db: RetentionDatabase,
@@ -103,17 +104,18 @@ export async function runRetentionCleanup(
   const eventCutoff = cutoffFrom(now, eventRetentionDays);
   const closedIncidentCutoff = cutoffFrom(now, closedIncidentRetentionDays);
 
-  // Purge closed incidents first so their dependent notes/history/links are
-  // removed by foreign-key cascades. Active incidents are never selected.
-  const closedIncidentsDeleted = await deleteInBatches(
+  // Remove note rows associated with incidents that have been closed for
+  // longer than the retention window. Each DELETE touches at most batchSize.
+  const notesDeleted = await deleteInBatches(
     db,
-    `DELETE FROM incidents
-     WHERE incident_id IN (
-       SELECT incident_id
-       FROM incidents
-       WHERE status IN ('resolved', 'false_positive')
-         AND updated_at < ?
-       ORDER BY updated_at ASC
+    `DELETE FROM incident_notes
+     WHERE note_id IN (
+       SELECT note.note_id
+       FROM incident_notes AS note
+       INNER JOIN incidents AS incident
+         ON incident.incident_id = note.incident_id
+       WHERE ${ELIGIBLE_INCIDENT}
+       ORDER BY note.created_at ASC
        LIMIT ?
      )`,
     closedIncidentCutoff,
@@ -121,12 +123,74 @@ export async function runRetentionCleanup(
     maxBatchesPerTable,
   );
 
-  // Then remove only old events that no longer support any retained incident.
+  const statusHistoryDeleted = await deleteInBatches(
+    db,
+    `DELETE FROM incident_status_history
+     WHERE history_id IN (
+       SELECT history.history_id
+       FROM incident_status_history AS history
+       INNER JOIN incidents AS incident
+         ON incident.incident_id = history.incident_id
+       WHERE ${ELIGIBLE_INCIDENT}
+       ORDER BY history.changed_at ASC
+       LIMIT ?
+     )`,
+    closedIncidentCutoff,
+    batchSize,
+    maxBatchesPerTable,
+  );
+
+  const evidenceLinksDeleted = await deleteInBatches(
+    db,
+    `DELETE FROM incident_events
+     WHERE rowid IN (
+       SELECT evidence.rowid
+       FROM incident_events AS evidence
+       INNER JOIN incidents AS incident
+         ON incident.incident_id = evidence.incident_id
+       WHERE ${ELIGIBLE_INCIDENT}
+       ORDER BY evidence.linked_at ASC
+       LIMIT ?
+     )`,
+    closedIncidentCutoff,
+    batchSize,
+    maxBatchesPerTable,
+  );
+
+  // A closed incident is deleted only after all dependent rows are gone.
+  const closedIncidentsDeleted = await deleteInBatches(
+    db,
+    `DELETE FROM incidents
+     WHERE incident_id IN (
+       SELECT incident.incident_id
+       FROM incidents AS incident
+       WHERE ${ELIGIBLE_INCIDENT}
+         AND NOT EXISTS (
+           SELECT 1 FROM incident_notes AS note
+           WHERE note.incident_id = incident.incident_id
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM incident_status_history AS history
+           WHERE history.incident_id = incident.incident_id
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM incident_events AS evidence
+           WHERE evidence.incident_id = incident.incident_id
+         )
+       ORDER BY incident.updated_at ASC
+       LIMIT ?
+     )`,
+    closedIncidentCutoff,
+    batchSize,
+    maxBatchesPerTable,
+  );
+
+  // Delete stale events only if they no longer support any retained incident.
   const unlinkedEventsDeleted = await deleteInBatches(
     db,
     `DELETE FROM security_events
      WHERE event_id IN (
-       SELECT event_id
+       SELECT event.event_id
        FROM security_events AS event
        WHERE event.occurred_at < ?
          AND NOT EXISTS (
@@ -145,6 +209,9 @@ export async function runRetentionCleanup(
   return {
     eventCutoff,
     closedIncidentCutoff,
+    notesDeleted,
+    statusHistoryDeleted,
+    evidenceLinksDeleted,
     closedIncidentsDeleted,
     unlinkedEventsDeleted,
     batchSize,
