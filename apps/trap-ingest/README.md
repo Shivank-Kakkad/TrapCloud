@@ -174,7 +174,7 @@ Default policy (local and future production configuration):
 | Open/investigating incidents | Never automatically deleted |
 | Events linked to any retained incident | Preserved while the incident link exists |
 
-The daily Cron Trigger is scheduled for 03:15 UTC. It removes eligible closed
+The daily Cron Trigger is scheduled for 03:15 UTC, but cleanup is **disabled by default**. The handler does nothing unless the explicit non-secret variable `RETENTION_ENABLED=true` is configured. Only set this after you have approved the policy and tested it on disposable data. When enabled, it removes eligible closed
 old notes, status-history rows, and incident-event links first, each in bounded
 batches. A resolved/false-positive incident is removed only after no child rows
 remain. It then deletes only events older than 30 days that are not linked to
@@ -184,9 +184,9 @@ Each table cleanup is limited to five batches of 100 rows per scheduled run.
 The scheduled handler logs aggregate counts only, not event IDs, incident IDs,
 source fingerprints, or IP addresses.
 
-**Do not invoke the local scheduled cleanup until you have reviewed and
-accepted these retention periods.** Run it against a disposable database first
-when validating referential integrity. Cron Triggers do not run automatically in local
+**Do not set `RETENTION_ENABLED=true` or invoke cleanup against your existing
+local database until you have reviewed and accepted these retention periods.**
+Test against a disposable database first when validating referential integrity. Cron Triggers do not run automatically in local
 development; invoke the local scheduled endpoint manually for testing.
 
 To manually test the local scheduled handler after approval, start Wrangler and
