@@ -15,6 +15,8 @@ TrapCloud is a defensive, serverless honeypot and incident-intelligence project.
 - Keyed HMAC-SHA-256 source fingerprints for short-window correlation.
 - Correlation candidates for multi-endpoint reconnaissance and repeated decoy-login submissions.
 - D1 persistence for security events, incidents, linked evidence, investigation notes, and status history.
+- HMAC-keyed, route-scoped Cloudflare Rate Limiting binding before telemetry writes; the approximate guard skips persistence if unavailable.
+- Daily, bounded D1 retention cleanup that preserves active incidents and evidence referenced by retained incidents.
 - Separate authenticated Admin API for incident listing, evidence review, notes, status management, event feeds, and analytics.
 - Local React SOC dashboard with live event polling, incident filters, evidence timelines, investigation notes, and status controls.
 - Country-level request metadata analytics and an ATT&CK technique-candidate explorer.
