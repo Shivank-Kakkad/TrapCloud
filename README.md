@@ -161,7 +161,7 @@ These are explainable engineering heuristics, not calibrated probabilities or pr
 - The current dashboard proxy and local bearer-token workflow are for development only.
 - Before deployment, protect the Admin Worker with Cloudflare Access and review the production identity model, origin design, rate limits, retention, logs, and free-tier limits.
 
-## Development roadmap
+## Security and deployment planning\n\n- [v0.8.0 security audit](docs/security/SECURITY_AUDIT_V0.8.md)\n- [v0.8.0 zero-cost cloud architecture](docs/architecture/CLOUD_DEPLOYMENT_V0.8.md)\n\n## Development roadmap
 
 - [x] HTTP decoy endpoints and minimized telemetry
 - [x] D1 event persistence
