@@ -36,6 +36,10 @@ interface Env {
   OBSERVATION_LIMITER?: RateLimitBinding;
 }
 
+interface ScheduledControllerLike {
+  scheduledTime: number;
+}
+
 type CloudflareRequest = Request & {
   cf?: {
     country?: unknown;
@@ -487,7 +491,7 @@ export default {
     );
   },
 
-  async scheduled(controller: ScheduledController, env: Env): Promise<void> {
+  async scheduled(controller: ScheduledControllerLike, env: Env): Promise<void> {
     if (!env.DB) {
       console.warn("TRAPCLOUD_RETENTION_DB_UNAVAILABLE");
       return;
