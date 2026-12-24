@@ -18,7 +18,7 @@ and cyber threat intelligence platform.
   storing or logging plaintext source IP addresses.
 - Correlated reconnaissance and repeated decoy-login patterns create incidents.
 - A Cloudflare Rate Limiting binding checks an HMAC-fingerprint-plus-route key before D1 writes. The threshold is 60 observations per 60 seconds per key and Cloudflare location. If the check fails or is unavailable, the Worker continues serving the decoy response but skips telemetry persistence.
-- A daily Cron Trigger runs bounded retention cleanup: unlinked events older than 30 days are eligible for deletion; resolved/false-positive incidents older than 180 days are purged with their notes, status history, and evidence links. Events linked to any retained incident are preserved.
+- A daily Cron Trigger runs bounded retention cleanup: events not linked to any retained incident and older than 30 days are eligible; resolved/false-positive incidents older than 180 days have their notes, status-history rows, and evidence links deleted in separate batches before the incident itself is removed. Open/investigating incidents and their evidence are preserved.
 - Retention uses at most five batches of 100 rows per table per scheduled run.
 - Incident evidence links events to the incident record.
 - Unknown paths return JSON 404 responses.
@@ -186,7 +186,7 @@ source fingerprints, or IP addresses.
 
 **Do not invoke the local scheduled cleanup until you have reviewed and
 accepted these retention periods.** Run it against a disposable database first
-when validating cascades. Cron Triggers do not run automatically in local
+when validating referential integrity. Cron Triggers do not run automatically in local
 development; invoke the local scheduled endpoint manually for testing.
 
 To manually test the local scheduled handler after approval, start Wrangler and
