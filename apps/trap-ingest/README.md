@@ -17,6 +17,9 @@ and cyber threat intelligence platform.
 - HMAC-SHA-256 source fingerprints support short-window correlation without
   storing or logging plaintext source IP addresses.
 - Correlated reconnaissance and repeated decoy-login patterns create incidents.
+- A Cloudflare Rate Limiting binding checks an HMAC-fingerprint-plus-route key before D1 writes. The threshold is 60 observations per 60 seconds per key and Cloudflare location. If the check fails or is unavailable, the Worker continues serving the decoy response but skips telemetry persistence.
+- A daily Cron Trigger runs bounded retention cleanup: unlinked events older than 30 days are eligible for deletion; resolved/false-positive incidents older than 180 days are purged with their notes, status history, and evidence links. Events linked to any retained incident are preserved.
+- Retention uses at most five batches of 100 rows per table per scheduled run.
 - Incident evidence links events to the incident record.
 - Unknown paths return JSON 404 responses.
 
@@ -27,6 +30,8 @@ and cyber threat intelligence platform.
 - Wrangler
 - Cloudflare D1
 - Web Crypto API (HMAC-SHA-256)
+- Cloudflare Workers Rate Limiting API
+- Cloudflare Cron Triggers
 - Vitest
 
 ## Local development
@@ -111,6 +116,8 @@ Migrations are located in `migrations/`.
   backfills prior test events with baseline scores.
 - `0003_incident_correlation.sql` adds the keyed source fingerprint column,
   incidents, event-to-incident relationships, and supporting indexes.
+- `0004_incident_investigation.sql` adds investigation notes and status history.
+- `0005_retention_indexes.sql` adds an index for resolved-incident retention queries.
 
 Apply migrations locally:
 
@@ -135,6 +142,60 @@ Inspect incident evidence links:
 ```bash
 npm run db:inspect:incident-events
 ```
+
+## Rate limiting
+
+The Worker configures an `OBSERVATION_LIMITER` binding at 60 calls per 60
+seconds, keyed by the HMAC source fingerprint plus decoy route. This avoids
+passing plaintext IP addresses to the binding. The route suffix narrows the
+effect of shared NAT or gateway identities.
+
+Cloudflare's Workers Rate Limiting API is approximate and local to each
+Cloudflare location. Requests can exceed the configured threshold before
+counters synchronize. It is an abuse-reduction layer, not a strict global cap
+or a guarantee that D1 daily quotas cannot be exhausted.
+
+If the binding is missing, rejects the request, or throws, the Worker continues
+serving the same decoy response but skips the telemetry write and logs only a
+constant, non-sensitive operational marker.
+
+Rate-limit checks can be tested locally with Wrangler's configured binding.
+The Cloudflare-managed counters are not a substitute for application tests or
+Cloudflare account usage monitoring.
+
+## Data retention
+
+Default policy (local and future production configuration):
+
+| Data | Retention |
+|---|---:|
+| Unlinked security events | 30 days |
+| Resolved/false-positive incidents | 180 days after last update |
+| Open/investigating incidents | Never automatically deleted |
+| Events linked to any retained incident | Preserved while the incident link exists |
+
+The daily Cron Trigger is scheduled for 03:15 UTC. It removes eligible closed
+incidents first; foreign-key cascades remove their notes, status history, and
+incident-event links. It then deletes only events older than 30 days that are
+not linked to any remaining incident.
+
+Each table cleanup is limited to five batches of 100 rows per scheduled run.
+The scheduled handler logs aggregate counts only, not event IDs, incident IDs,
+source fingerprints, or IP addresses.
+
+**Do not invoke the local scheduled cleanup until you have reviewed and
+accepted these retention periods.** Run it against a disposable database first
+when validating cascades. Cron Triggers do not run automatically in local
+development; invoke the local scheduled endpoint manually for testing.
+
+To manually test the local scheduled handler after approval, start Wrangler and
+run this in a second PowerShell window:
+
+```powershell
+Invoke-RestMethod "http://localhost:8787/cdn-cgi/local/scheduled?format=json"
+```
+
+The handler uses the scheduled invocation timestamp as its cleanup clock.
 
 ## Local correlation simulation
 
