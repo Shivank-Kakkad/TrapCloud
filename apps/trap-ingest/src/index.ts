@@ -1,6 +1,7 @@
 import { evaluateObservation } from "./detection";
 import { fingerprintSource } from "./fingerprint";
 import { correlateAndPersist } from "./correlation";
+import { allowObservation, type RateLimitBinding } from "./rate-limit";
 
 /**
  * TrapCloud
@@ -31,6 +32,7 @@ interface D1Database {
 interface Env {
   DB?: D1Database;
   SOURCE_FINGERPRINT_KEY?: string;
+  OBSERVATION_LIMITER?: RateLimitBinding;
 }
 
 type CloudflareRequest = Request & {
@@ -153,6 +155,19 @@ async function emitObservation(
     request,
     env.SOURCE_FINGERPRINT_KEY,
   );
+
+  // Check the Cloudflare rate-limit binding before any D1 write/correlation.
+  // If the guard is missing, unavailable, or rejects the request, keep the
+  // decoy response plausible but skip telemetry persistence.
+  const allowed = await allowObservation(
+    env.OBSERVATION_LIMITER,
+    sourceFingerprint,
+    route,
+  );
+  if (!allowed) {
+    console.warn("TRAPCLOUD_OBSERVATION_RATE_LIMITED_OR_GUARD_UNAVAILABLE");
+    return;
+  }
 
   // Deliberately exclude IP address, query string, full user-agent,
   // cookies, authorization headers, and request-body contents.
@@ -387,6 +402,7 @@ export default {
           env.SOURCE_FINGERPRINT_KEY &&
           new TextEncoder().encode(env.SOURCE_FINGERPRINT_KEY).byteLength >= 32,
         ),
+        observationRateLimiter: Boolean(env.OBSERVATION_LIMITER),
         timestamp: new Date().toISOString(),
       });
     }
