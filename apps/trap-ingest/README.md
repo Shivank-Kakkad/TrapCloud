@@ -155,9 +155,11 @@ Cloudflare location. Requests can exceed the configured threshold before
 counters synchronize. It is an abuse-reduction layer, not a strict global cap
 or a guarantee that D1 daily quotas cannot be exhausted.
 
-If the binding is missing, rejects the request, or throws, the Worker continues
-serving the same decoy response but skips the telemetry write and logs only a
-constant, non-sensitive operational marker.
+If the binding rejects the request, the Worker continues serving the same decoy
+response but skips telemetry persistence and logs
+`TRAPCLOUD_OBSERVATION_RATE_LIMITED`. If the binding is missing or throws,
+it logs `TRAPCLOUD_OBSERVATION_RATE_LIMITER_UNAVAILABLE`. Neither marker contains
+source identifiers or request contents.
 
 Rate-limit checks can be tested locally with Wrangler's configured binding.
 The Cloudflare-managed counters are not a substitute for application tests or
