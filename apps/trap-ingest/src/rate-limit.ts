@@ -2,22 +2,25 @@
  * Privacy-conscious request-rate guard for public honeypot observations.
  *
  * The rate-limit key is a keyed HMAC fingerprint plus route. It is not a
- * plaintext IP address. Cloudflare's Rate Limiting API is approximate and
- * location-scoped; this is an abuse-reduction layer, not a global hard cap.
+ * plaintext IP address. Cloudflare's Rate Limiting API is approximate,
+ * location-scoped, and locally simulated under Wrangler development.
  */
 
 export interface RateLimitBinding {
   limit(input: { key: string }): Promise<{ success: boolean }>;
 }
 
-export async function allowObservation(
+export type ObservationLimitDecision =
+  | "allowed"
+  | "limited"
+  | "unavailable";
+
+export async function checkObservationRateLimit(
   binding: RateLimitBinding | undefined,
   sourceFingerprint: string | null,
   route: string,
-): Promise<boolean> {
-  // Fail closed for telemetry writes if the production guard is not bound.
-  // Decoy responses are still served; only telemetry persistence is skipped.
-  if (!binding) return false;
+): Promise<ObservationLimitDecision> {
+  if (!binding) return "unavailable";
 
   const safeRoute = /^\/[a-zA-Z0-9/_-]{1,100}$/.test(route)
     ? route
@@ -26,9 +29,8 @@ export async function allowObservation(
 
   try {
     const result = await binding.limit({ key });
-    return result.success;
+    return result.success ? "allowed" : "limited";
   } catch {
-    // Do not write telemetry when the configured rate guard cannot be checked.
-    return false;
+    return "unavailable";
   }
 }
