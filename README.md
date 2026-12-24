@@ -15,6 +15,8 @@ TrapCloud is a defensive, serverless honeypot and incident-intelligence project.
 - Keyed HMAC-SHA-256 source fingerprints for short-window correlation.
 - Correlation candidates for multi-endpoint reconnaissance and repeated decoy-login submissions.
 - D1 persistence for security events, incidents, linked evidence, investigation notes, and status history.
+- HMAC-keyed, route-scoped Workers Rate Limiting before telemetry writes; the approximate guard skips persistence if unavailable.
+- Daily bounded D1 retention that preserves active incidents and evidence referenced by retained incidents.
 - HMAC-keyed, route-scoped Cloudflare Rate Limiting binding before telemetry writes; the approximate guard skips persistence if unavailable.
 - Daily, bounded D1 retention cleanup that preserves active incidents and evidence referenced by retained incidents.
 - Separate authenticated Admin API for incident listing, evidence review, notes, status management, event feeds, and analytics.
@@ -163,7 +165,12 @@ These are explainable engineering heuristics, not calibrated probabilities or pr
 - The current dashboard proxy and local bearer-token workflow are for development only.
 - Before deployment, protect the Admin Worker with Cloudflare Access and review the production identity model, origin design, rate limits, retention, logs, and free-tier limits.
 
-## Security and deployment planning\n\n- [v0.8.0 security audit](docs/security/SECURITY_AUDIT_V0.8.md)\n- [v0.8.0 zero-cost cloud architecture](docs/architecture/CLOUD_DEPLOYMENT_V0.8.md)\n\n## Development roadmap
+## Security and deployment planning
+
+- [v0.8.0 security audit](docs/security/SECURITY_AUDIT_V0.8.md)
+- [v0.8.0 zero-cost cloud architecture](docs/architecture/CLOUD_DEPLOYMENT_V0.8.md)
+
+## Development roadmap
 
 - [x] HTTP decoy endpoints and minimized telemetry
 - [x] D1 event persistence
@@ -176,4 +183,5 @@ These are explainable engineering heuristics, not calibrated probabilities or pr
 - [x] ATT&CK technique-candidate explorer
 - [ ] Dashboard testing and refinement
 - [ ] Production authentication and Cloudflare Access integration
+- [x] Initial ingestion rate guard and bounded retention implementation (local validation pending)
 - [ ] Cloud deployment and CI/CD hardening
