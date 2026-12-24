@@ -37,7 +37,7 @@ class FakeDatabase implements RetentionDatabase {
 
 describe("runRetentionCleanup", () => {
   it("uses 30-day event and 180-day closed-incident cutoffs by default", async () => {
-    const db = new FakeDatabase([0, 0]);
+    const db = new FakeDatabase([0, 0, 0, 0, 0]);
     const now = new Date("2026-12-24T00:00:00.000Z");
 
     const result = await runRetentionCleanup(db, { now });
@@ -46,58 +46,73 @@ describe("runRetentionCleanup", () => {
     expect(result.closedIncidentCutoff).toBe("2026-06-27T00:00:00.000Z");
     expect(result.closedIncidentsDeleted).toBe(0);
     expect(result.unlinkedEventsDeleted).toBe(0);
+    expect(db.calls).toHaveLength(5);
   });
 
-  it("deletes closed incidents before old unlinked events", async () => {
-    const db = new FakeDatabase([3, 5]);
+  it("removes child records before deleting closed incidents", async () => {
+    const db = new FakeDatabase([3, 2, 8, 1, 5]);
 
-    await runRetentionCleanup(db, {
+    const result = await runRetentionCleanup(db, {
       now: new Date("2026-12-24T00:00:00.000Z"),
       batchSize: 10,
     });
 
-    expect(db.calls).toHaveLength(2);
-    expect(db.calls[0].query).toContain(
-      "status IN ('resolved', 'false_positive')",
-    );
-    expect(db.calls[1].query).toContain("NOT EXISTS");
-    expect(db.calls[0].values[1]).toBe(10);
-    expect(db.calls[1].values[1]).toBe(10);
+    expect(db.calls).toHaveLength(5);
+    expect(db.calls[0].query).toContain("DELETE FROM incident_notes");
+    expect(db.calls[1].query).toContain("DELETE FROM incident_status_history");
+    expect(db.calls[2].query).toContain("DELETE FROM incident_events");
+    expect(db.calls[3].query).toContain("DELETE FROM incidents");
+    expect(db.calls[4].query).toContain("DELETE FROM security_events");
+    expect(result.notesDeleted).toBe(3);
+    expect(result.statusHistoryDeleted).toBe(2);
+    expect(result.evidenceLinksDeleted).toBe(8);
+    expect(result.closedIncidentsDeleted).toBe(1);
+    expect(result.unlinkedEventsDeleted).toBe(5);
   });
 
-  it("preserves evidence linked to any retained incident", async () => {
-    const db = new FakeDatabase([0, 0]);
+  it("selects only old resolved or false-positive incidents for child cleanup", async () => {
+    const db = new FakeDatabase([0, 0, 0, 0, 0]);
 
     await runRetentionCleanup(db);
 
-    expect(db.calls[1].query).toContain("FROM incident_events AS evidence");
-    expect(db.calls[1].query).toContain("evidence.event_id = event.event_id");
+    for (const call of db.calls.slice(0, 4)) {
+      expect(call.query).toContain(
+        "incident.status IN ('resolved', 'false_positive')",
+      );
+      expect(call.query).toContain("incident.updated_at < ?");
+    }
   });
 
-  it("does not select open or investigating incidents for deletion", async () => {
-    const db = new FakeDatabase([0, 0]);
+  it("never deletes evidence linked to any retained incident", async () => {
+    const db = new FakeDatabase([0, 0, 0, 0, 0]);
 
     await runRetentionCleanup(db);
 
-    const incidentDelete = db.calls[0].query;
-    expect(incidentDelete).toContain("status IN ('resolved', 'false_positive')");
-    expect(incidentDelete).not.toContain("'open'");
-    expect(incidentDelete).not.toContain("'investigating'");
+    expect(db.calls[3].query).toContain("NOT EXISTS");
+    expect(db.calls[3].query).toContain("incident_events AS evidence");
+    expect(db.calls[4].query).toContain("evidence.event_id = event.event_id");
   });
 
-  it("bounds each cleanup batch and stops when fewer than batchSize rows change", async () => {
-    const db = new FakeDatabase([10, 4, 100, 100, 100]);
+  it("deletes each child table in bounded batches", async () => {
+    const db = new FakeDatabase([
+      10, 4, // notes: two batches
+      0, // status history
+      0, // incident evidence
+      0, // closed incidents
+      100, 100, 100, // old unlinked events: maximum three batches
+    ]);
 
     const result = await runRetentionCleanup(db, {
       batchSize: 10,
       maxBatchesPerTable: 3,
     });
 
-    expect(result.closedIncidentsDeleted).toBe(14);
+    expect(result.notesDeleted).toBe(14);
     expect(result.unlinkedEventsDeleted).toBe(300);
-    expect(db.calls).toHaveLength(5);
+    expect(db.calls).toHaveLength(8);
     for (const call of db.calls) {
       expect(call.query).toContain("LIMIT ?");
+      expect(call.values[1]).toBe(10);
     }
   });
 
