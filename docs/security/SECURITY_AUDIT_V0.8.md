@@ -17,7 +17,7 @@ TrapCloud has a useful defensive foundation: non-functional decoys, bounded logi
 | ID | Severity | Finding | Evidence / impact |
 |---|---|---|---|
 | TC-SEC-01 | High | Public ingestion has no application-level rate limit or write budget. | Every supported decoy request can write an event; a matching fingerprint can also trigger correlation reads, incident updates, and event-link writes. A traffic burst could exhaust Workers/D1 Free allowances or make the database unavailable for the rest of the daily window. |
-| TC-SEC-02 | High | Admin authentication is a local shared bearer-token design only. | `apps/trap-admin/src/auth.ts` checks `ADMIN_API_TOKEN`; it does not validate a Cloudflare Access assertion, issuer, audience, or identity. Suitable for local development only. |
+| TC-SEC-02 | High | Production Access authentication is not yet activated. | v0.8.0 adds a Cloudflare Access JWT verification mode using the published JWKS, issuer, audience, and expiration checks. It is only activated when `AUTH_MODE=cloudflare-access` and the exact team domain/AUD are configured. The Access application, policy, and production configuration are not yet created, so this remains a deployment blocker. |
 | TC-SEC-03 | High | No retention or cleanup policy exists. | `security_events`, `incidents`, notes, status history, and links can accumulate without bound. The Free D1 database size is 500 MB and total account storage is 5 GB. |
 | TC-SEC-04 | High | The dashboard deployment path is development-only. | `apps/dashboard/vite.config.ts` proxies API requests to localhost:8788. The Admin Worker has no static-assets binding. This topology cannot be deployed as-is as one production console. |
 | TC-SEC-05 | Medium | Correlation work is performed in the public request path. | `emitObservation()` awaits D1 persistence and correlation before returning the decoy response. The correlation function queries up to 100 same-fingerprint events and may update an incident and link multiple events. This increases per-request database work and couples decoy availability to database latency. |
@@ -100,4 +100,4 @@ Limits and plan terms can change. Recheck official pricing before creating resou
 - [ ] No public route exposes Admin API operations without Access.
 - [ ] CI passes and an explicit deployment approval is recorded.
 
-**Current decision: NO-GO for public deployment. Continue with local remediation and testing.**
+**Current decision: NO-GO for public deployment. The Access JWT verification code is committed, but it has not yet been activated against a real Access application. Continue with local remediation and testing.**
