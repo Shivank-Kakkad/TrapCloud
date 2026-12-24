@@ -541,7 +541,14 @@ export default {
           "PATCH /api/incidents/:id/status",
           "POST /api/incidents/:id/notes"
         ],
-        authentication: "Bearer token required for /api/* routes"
+        authenticationMode:
+          env.AUTH_MODE === "cloudflare-access"
+            ? "cloudflare-access"
+            : "local-token",
+        authentication:
+          env.AUTH_MODE === "cloudflare-access"
+            ? "Cloudflare Access JWT required for /api/* routes"
+            : "Bearer token required for /api/* routes"
       });
     }
 
