@@ -34,6 +34,7 @@ interface Env {
   DB?: D1Database;
   SOURCE_FINGERPRINT_KEY?: string;
   OBSERVATION_LIMITER?: RateLimitBinding;
+  RETENTION_ENABLED?: string;
 }
 
 interface ScheduledControllerLike {
@@ -408,6 +409,7 @@ export default {
           new TextEncoder().encode(env.SOURCE_FINGERPRINT_KEY).byteLength >= 32,
         ),
         observationRateLimiter: Boolean(env.OBSERVATION_LIMITER),
+        retentionEnabled: env.RETENTION_ENABLED === "true",
         timestamp: new Date().toISOString(),
       });
     }
@@ -492,6 +494,13 @@ export default {
   },
 
   async scheduled(controller: ScheduledControllerLike, env: Env): Promise<void> {
+    // Retention is deliberately opt-in. A configured Cron Trigger must not
+    // delete data until the owner has approved the retention policy.
+    if (env.RETENTION_ENABLED !== "true") {
+      console.log("TRAPCLOUD_RETENTION_SKIPPED_DISABLED");
+      return;
+    }
+
     if (!env.DB) {
       console.warn("TRAPCLOUD_RETENTION_DB_UNAVAILABLE");
       return;
