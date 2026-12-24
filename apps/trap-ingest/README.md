@@ -175,9 +175,10 @@ Default policy (local and future production configuration):
 | Events linked to any retained incident | Preserved while the incident link exists |
 
 The daily Cron Trigger is scheduled for 03:15 UTC. It removes eligible closed
-incidents first; foreign-key cascades remove their notes, status history, and
-incident-event links. It then deletes only events older than 30 days that are
-not linked to any remaining incident.
+old notes, status-history rows, and incident-event links first, each in bounded
+batches. A resolved/false-positive incident is removed only after no child rows
+remain. It then deletes only events older than 30 days that are not linked to
+any remaining incident.
 
 Each table cleanup is limited to five batches of 100 rows per scheduled run.
 The scheduled handler logs aggregate counts only, not event IDs, incident IDs,
