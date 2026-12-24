@@ -1,9 +1,12 @@
+import { createRemoteJWKSet, jwtVerify } from "jose";
+
 /**
- * Minimal bearer-token authentication for the private TrapCloud admin API.
+ * Local development authentication uses a random bearer token.
+ * Production authentication uses the signed Cloudflare Access assertion.
  *
- * Configure ADMIN_API_TOKEN only through a local .dev.vars file or a
- * Cloudflare Worker secret. Cloudflare Access should additionally protect
- * the deployed Worker before public deployment.
+ * Production must set AUTH_MODE=cloudflare-access, CF_ACCESS_TEAM_DOMAIN,
+ * and CF_ACCESS_AUD. There is deliberately no bearer-token fallback in
+ * Cloudflare Access mode.
  */
 
 function constantTimeEqual(left: string, right: string): boolean {
@@ -34,4 +37,98 @@ export function verifyBearerToken(
   if (!match) return false;
 
   return constantTimeEqual(match[1], expectedToken);
+}
+
+type AdminAuthEnv = {
+  AUTH_MODE?: string;
+  ADMIN_API_TOKEN?: string;
+  CF_ACCESS_TEAM_DOMAIN?: string;
+  CF_ACCESS_AUD?: string;
+};
+
+type RemoteJwks = ReturnType<typeof createRemoteJWKSet>;
+const remoteJwksCache = new Map<string, RemoteJwks>();
+
+function validatedTeamDomain(value: string | undefined): string | null {
+  if (!value) return null;
+
+  try {
+    const url = new URL(value);
+    if (
+      url.protocol !== "https:" ||
+      !/^[a-z0-9-]+\.cloudflareaccess\.com$/i.test(url.hostname) ||
+      url.pathname !== "/" ||
+      url.search ||
+      url.hash ||
+      url.port
+    ) {
+      return null;
+    }
+
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
+
+function getRemoteJwks(teamDomain: string): RemoteJwks {
+  const cached = remoteJwksCache.get(teamDomain);
+  if (cached) return cached;
+
+  const keySet = createRemoteJWKSet(
+    new URL("/cdn-cgi/access/certs", teamDomain),
+  );
+  remoteJwksCache.set(teamDomain, keySet);
+  return keySet;
+}
+
+export async function verifyCloudflareAccess(
+  request: Request,
+  teamDomainValue: string | undefined,
+  audience: string | undefined,
+): Promise<boolean> {
+  const teamDomain = validatedTeamDomain(teamDomainValue);
+  if (!teamDomain || !audience?.trim()) return false;
+
+  const token = request.headers.get("cf-access-jwt-assertion");
+  if (!token || token.length > 16_384) return false;
+
+  try {
+    const { payload } = await jwtVerify(
+      token,
+      getRemoteJwks(teamDomain),
+      {
+        issuer: teamDomain,
+        audience,
+        algorithms: ["RS256"],
+      },
+    );
+
+    // Access application tokens must be time-bound. jwtVerify validates exp
+    // and nbf when present; require exp to prevent accepting an unbounded JWT.
+    return typeof payload.exp === "number";
+  } catch {
+    return false;
+  }
+}
+
+export async function verifyAdminRequest(
+  request: Request,
+  env: AdminAuthEnv,
+): Promise<boolean> {
+  if (env.AUTH_MODE === "cloudflare-access") {
+    return verifyCloudflareAccess(
+      request,
+      env.CF_ACCESS_TEAM_DOMAIN,
+      env.CF_ACCESS_AUD,
+    );
+  }
+
+  if (env.AUTH_MODE && env.AUTH_MODE !== "local-token") {
+    return false;
+  }
+
+  // Unset AUTH_MODE preserves the pre-v0.8 local development workflow.
+  // Production Wrangler configuration must explicitly set cloudflare-access.
+  return verifyBearerToken(request, env.ADMIN_API_TOKEN);
 }
