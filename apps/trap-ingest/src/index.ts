@@ -1,7 +1,7 @@
 import { evaluateObservation } from "./detection";
 import { fingerprintSource } from "./fingerprint";
 import { correlateAndPersist } from "./correlation";
-import { allowObservation, type RateLimitBinding } from "./rate-limit";
+import { checkObservationRateLimit, type RateLimitBinding } from "./rate-limit";
 import { runRetentionCleanup } from "./retention";
 
 /**
@@ -165,13 +165,17 @@ async function emitObservation(
   // Check the Cloudflare rate-limit binding before any D1 write/correlation.
   // If the guard is missing, unavailable, or rejects the request, keep the
   // decoy response plausible but skip telemetry persistence.
-  const allowed = await allowObservation(
+  const rateLimitDecision = await checkObservationRateLimit(
     env.OBSERVATION_LIMITER,
     sourceFingerprint,
     route,
   );
-  if (!allowed) {
-    console.warn("TRAPCLOUD_OBSERVATION_RATE_LIMITED_OR_GUARD_UNAVAILABLE");
+  if (rateLimitDecision === "limited") {
+    console.warn("TRAPCLOUD_OBSERVATION_RATE_LIMITED");
+    return;
+  }
+  if (rateLimitDecision === "unavailable") {
+    console.warn("TRAPCLOUD_OBSERVATION_RATE_LIMITER_UNAVAILABLE");
     return;
   }
 
