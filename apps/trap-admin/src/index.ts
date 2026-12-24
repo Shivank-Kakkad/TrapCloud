@@ -1,4 +1,4 @@
-import { verifyBearerToken } from "./auth";
+import { verifyAdminRequest } from "./auth";
 
 interface D1PreparedStatement {
   bind(...values: Array<string | number | null>): D1PreparedStatement;
@@ -15,6 +15,9 @@ interface D1Database {
 interface Env {
   DB: D1Database;
   ADMIN_API_TOKEN?: string;
+  AUTH_MODE?: string;
+  CF_ACCESS_TEAM_DOMAIN?: string;
+  CF_ACCESS_AUD?: string;
 }
 
 type IncidentStatus =
@@ -555,7 +558,7 @@ export default {
       return json({ error: "Not found." }, 404);
     }
 
-    if (!verifyBearerToken(request, env.ADMIN_API_TOKEN)) {
+    if (!(await verifyAdminRequest(request, env))) {
       return unauthorized();
     }
 
