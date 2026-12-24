@@ -1,6 +1,6 @@
 {
   "name": "trap-admin",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -13,5 +13,8 @@
     "typescript": "^5.9.3",
     "vitest": "^4.1.12",
     "wrangler": "^4.173.1"
+  },
+  "dependencies": {
+    "jose": "^6.3.1"
   }
 }
